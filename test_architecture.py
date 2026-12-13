@@ -18,9 +18,9 @@ def read(rel):
 
 
 def compose():
-    """Minimal docker-compose.yml reader: {service: {key: [list items] | {"scalar": value}}}.
+    """Minimal docker-compose.yml reader: {service: {key: "scalar" | ["list item", ...]}}.
 
-    Only handles what this file uses: `services:` > service > key with scalar value or `- item` list.
+    Only handles what this file uses: `services:` > service > key with a scalar value or a `- item` list.
     """
     services, svc, key = {}, None, None
     for raw in read("docker-compose.yml").splitlines():
