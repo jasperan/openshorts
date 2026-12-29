@@ -10,6 +10,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 import cv2
@@ -351,34 +352,80 @@ def _plan_shot(analysis: Analysis, shot: Shot, info: media.MediaInfo, layout: st
 
     order = _speakers(shot)
     talked = [i for i, _ in sorted(_shares(order, shot).items(), key=lambda item: -item[1])]
-    both_talk = len(tracks) == 2 and min(_shares(order, shot).get(i, 0) for i in (0, 1)) >= 0.15
-    if (
-        len(tracks) > 1
-        and _apart(tracks, info, analysis.area)
-        and (layout == "split" or (layout == "auto" and both_talk))
-    ):
+    apart = len(tracks) > 1 and _apart(tracks, info, analysis.area)
+    if layout == "split" and apart:
+        together = np.ones(len(order), bool)
+    elif layout == "auto" and apart and len(tracks) == 2:
+        together = _conversation(order)
+    else:
+        together = np.zeros(len(order), bool)
+    stacked: list[Pane] = []
+    if together.any():
         pair = sorted((talked + [i for i in range(len(tracks)) if i not in talked])[:2])
         a, b = tracks[pair[0]], tracks[pair[1]]
         middle = float((np.median(a.boxes[:, 0]) + np.median(b.boxes[:, 0])) / 2)
         half = OUT_H // 2
-        yield Scene(
-            shot.first, shot.last, "split",
-            [
-                Pane(_camera(a, info, (left, top, middle, bottom), OUT_W / half, 0.32, 0.5), (0, 0, OUT_W, half)),
-                Pane(_camera(b, info, (middle, top, right, bottom), OUT_W / half, 0.32, 0.45), (0, half, OUT_W, half)),
-            ],
-        )  # fmt: skip
-        return
+        stacked = [
+            Pane(_camera(a, info, (left, top, middle, bottom), OUT_W / half, 0.32, 0.5), (0, 0, OUT_W, half)),
+            Pane(_camera(b, info, (middle, top, right, bottom), OUT_W / half, 0.32, 0.45), (0, half, OUT_W, half)),
+        ]
 
-    # One person at a time: cut to whoever talks.
+    # Both while they talk to each other, otherwise whoever talks.
+    shown = np.where(together, -1, order)
     begin = 0
-    for i in range(1, len(order) + 1):
-        if i == len(order) or order[i] != order[begin]:
+    for i in range(1, len(shown) + 1):
+        if i < len(shown) and shown[i] == shown[begin]:
+            continue
+        if shown[begin] < 0:
+            panes = [Pane(pane.source[begin:i], pane.target) for pane in stacked]
+            yield Scene(shot.first + begin, shot.first + i, "split", panes)
+        else:
             track = tracks[order[begin]]
             part = Track(track.boxes[begin:i], track.seen, window=track.window)
             camera = _camera(part, info, analysis.area, OUT_W / OUT_H, 0.17, 0.36)
             yield Scene(shot.first + begin, shot.first + i, "speaker", [Pane(camera, (0, 0, OUT_W, OUT_H))])
-            begin = i
+        begin = i
+
+
+def _conversation(order: np.ndarray) -> np.ndarray:
+    """Where a split screen is worth it: around the moments when the word passes from one person to the other."""
+    frames = np.arange(len(order))
+    together = np.ones(len(order), bool)
+    for person in (0, 1):
+        talks = np.flatnonzero(order == person)
+        if not len(talks):
+            return np.zeros(len(order), bool)
+        after = np.searchsorted(talks, frames)
+        since = np.where(after > 0, frames - talks[np.maximum(after - 1, 0)], len(order))
+        until = np.where(after < len(talks), talks[np.minimum(after, len(talks) - 1)] - frames, len(order))
+        together &= (since < 4 * FPS) | (until < 8 * FPS)
+    # Leaving the split for a few seconds would only be restless.
+    edges = np.flatnonzero(np.diff(together, prepend=~together[0], append=~together[-1]))
+    for first, last in pairwise(edges):
+        if last - first < 5 * FPS:
+            together[first:last] = True
+    return together
+
+
+def heads(analysis: Analysis, scene: Scene, at: int, info: media.MediaInfo) -> list[tuple[float, float, float, float]]:
+    """Left, top, right and bottom of every head visible at frame `at`, in output pixels, hair included."""
+    shot = next((s for s in analysis.shots if s.first <= at < s.last), analysis.shots[-1])
+    row = min(max(at, shot.first), shot.last - 1) - shot.first
+    result = []
+    for pane in scene.panes:
+        left, top, width, height = pane.source[min(max(at - scene.first, 0), len(pane.source) - 1)]
+        x, y, w, h = pane.target
+        if scene.kind == "fit":  # the picture keeps its shape, in the middle
+            scale = min(OUT_W / (width * info.width), OUT_H / (height * info.height))
+            w, h = width * info.width * scale, height * info.height * scale
+            x, y = (OUT_W - w) / 2, (OUT_H - h) / 2
+        for track in shot.tracks:
+            cx, cy, fw, fh = track.boxes[row]
+            if left < cx < left + width and top < cy < top + height:
+                across, down = x + (cx - left) / width * w, y + (cy - top) / height * h
+                half, tall = fw / width * w / 2, fh / height * h
+                result.append((across - half * 1.15, down - tall * 0.8, across + half * 1.15, down + tall * 0.55))
+    return result
 
 
 def _is_inset(tracks: list[Track]) -> bool:

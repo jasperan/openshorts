@@ -9,7 +9,7 @@ import json
 import tempfile
 import wave
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -27,7 +27,7 @@ Dub = Callable[[list[Word], float], tuple[np.ndarray, list[Word]]]
 LEAD, TAIL = 0.12, 0.35  # room around the first and last word
 LONG_PAUSE = 0.7
 CAPTION_Y, CAPTION_Y_SPLIT = 0.70, 0.50  # the seam between two people covers nobody
-HOOK_Y, HOOK_Y_SPLIT = 0.14, 0.10
+HOOK_Y = 0.14  # where it goes when no face is in the way
 HOOK_SECONDS = 3.5
 
 
@@ -151,6 +151,7 @@ def render(
             words[0].start,
             words[0].end,
         )
+    hook_y = _hook_place(edit.hook, language, timeline, scenes, analysis, info) if edit.hook.strip() else HOOK_Y
     out.with_suffix(".srt").write_text(captions.srt(words), encoding="utf-8")
     if preview:  # what the editor needs to draw the captions itself, live
         scene_starts = [[round(start, 3), kind] for start, kind in _scene_changes(timeline, scenes, analysis.start)]
@@ -158,7 +159,7 @@ def render(
             json.dumps(
                 {
                     "language": language,
-                    "hook": edit.hook,
+                    "hook": {"text": edit.hook, "lines": captions.hook_lines(edit.hook, language), "y": hook_y},
                     "words": [[w.text, round(w.start, 3), round(w.end, 3)] for w in words],
                     "scenes": scene_starts,
                 },
@@ -168,7 +169,7 @@ def render(
     captioner = (
         captions.Captioner(words, captions.STYLES[edit.style], language) if edit.style in captions.STYLES else None
     )
-    painter = _Painter(timeline, scenes, analysis.start, captioner, edit.hook, language)
+    painter = _Painter(timeline, scenes, analysis, captioner, edit.hook, language, hook_y)
 
     # Decode no larger than useful: past 1440 lines a crop is already denser than the output.
     shrink = min(1.0, 1440 / min(info.width, info.height))
@@ -212,25 +213,85 @@ def render(
 
             wanted = 0
             frame = None
-            for index, frame in enumerate(
-                media.frames(source, info, timeline.begin, span + 0.2, timeline.fps, width, height)
-            ):
+            decoded = media.frames(source, info, timeline.begin, span + 0.2, timeline.fps, width, height)
+            shot = 0
+            for index, (frame, shot) in enumerate(_with_shots(decoded, painter.shot_starts())):
                 if wanted >= total:
                     break
                 if index != timeline.picks[wanted]:
                     continue
-                pending.append(pool.submit(painter.paint, frame, wanted, small is not None))
+                pending.append(pool.submit(painter.paint, frame, wanted, shot, small is not None))
                 wanted += 1
                 if len(pending) > workers * 2:
                     flush()
             # A file can end a few frames before its container says. Hold the last picture to keep the sound whole.
             while wanted < total:
-                pending.append(pool.submit(painter.paint, frame, wanted, small is not None))
+                pending.append(pool.submit(painter.paint, frame, wanted, shot, small is not None))
                 wanted += 1
             while pending:
                 flush()
     progress(1.0)
     return timeline.duration
+
+
+def _with_shots(frames: Iterable[np.ndarray], starts: list[float]) -> Iterator[tuple[np.ndarray, int]]:
+    """Pair every frame with the number of the shot it belongs to.
+
+    Shots were found at 25 frames per second, so `starts` can be a frame or two off, and one frame drawn with the
+    framing of the shot before shows as a flash. Around each expected cut, the biggest change of picture decides.
+    """
+    shot, queue, changes = 0, [], []
+    previous = None
+    for index, frame in enumerate(frames):
+        while not queue and shot + 1 < len(starts) and starts[shot + 1] < index - 2:  # began before this clip does
+            shot += 1
+        expected = starts[shot + 1] if shot + 1 < len(starts) else np.inf
+        if index < expected - 3:
+            yield frame, shot
+            continue
+        small = cv2.resize(frame, (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
+        changes.append(0.0 if previous is None else float(np.abs(small - previous).mean()))
+        queue.append(frame)
+        previous = small
+        if index >= expected + 2:
+            yield from _split_at_cut(queue, changes, shot)
+            shot, queue, changes, previous = shot + 1, [], [], None
+    if queue:
+        yield from _split_at_cut(queue, changes, shot)
+
+
+def _split_at_cut(queue: list[np.ndarray], changes: list[float], shot: int) -> Iterator[tuple[np.ndarray, int]]:
+    cut = int(np.argmax(changes)) if max(changes) > 6 else 0
+    for i, frame in enumerate(queue):
+        yield frame, shot + (i >= cut)
+
+
+def _hook_place(
+    hook: str, language: str, timeline: _Timeline, scenes: list[Scene], analysis: reframe.Analysis, info: media.MediaInfo
+) -> float:  # fmt: skip
+    """The height, as a share of the picture, at which the opening line covers the least of anybody's face."""
+    width, height = captions.hook_size(hook, language)
+    heads, caption_y = [], CAPTION_Y
+    for index in range(0, min(len(timeline.picks), round(HOOK_SECONDS * timeline.fps)), 6):
+        at = int((timeline.picks[index] / timeline.fps + timeline.begin - analysis.start) * reframe.FPS)
+        scene = next((s for s in reversed(scenes) if s.first <= at), scenes[0])
+        if scene.kind == "split":
+            caption_y = CAPTION_Y_SPLIT
+        heads += reframe.heads(analysis, scene, at, info)
+    middle = OUT_W / 2
+    heads = [
+        (top, bottom) for left, top, right, bottom in heads if left < middle + width / 2 and right > middle - width / 2
+    ]
+    if not heads:
+        return HOOK_Y
+
+    def cost(y: float) -> float:
+        low, high = y * OUT_H - height / 2, y * OUT_H + height / 2
+        covered = sum(max(0.0, min(high, bottom) - max(low, top)) for top, bottom in heads) / len(heads)
+        return covered / height + 0.25 * abs(y - HOOK_Y)
+
+    room = [y / 100 for y in range(8, 64) if abs(y / 100 - caption_y) * OUT_H > height / 2 + 130]
+    return min(room, key=cost, default=HOOK_Y)
 
 
 def _scene_changes(timeline: _Timeline, scenes: list[Scene], analysis_start: float) -> list[tuple[float, str]]:
@@ -256,18 +317,25 @@ class _Painter:
     """Turns a source frame and its position in the clip into an output frame. Holds no mutable state."""
 
     def __init__(
-        self, timeline: _Timeline, scenes: list[Scene], analysis_start: float,
-        captioner: captions.Captioner | None, hook: str, language: str,
+        self, timeline: _Timeline, scenes: list[Scene], analysis: reframe.Analysis,
+        captioner: captions.Captioner | None, hook: str, language: str, hook_y: float,
     ):  # fmt: skip
         self.timeline, self.scenes, self.captioner = timeline, scenes, captioner
-        self.offset = timeline.begin - analysis_start
+        self.offset = timeline.begin - analysis.start
+        self.shots, self.hook_y = analysis.shots, hook_y
         self.hook = captions.hook_sprite(hook, language) if hook.strip() else None
         self.starts = np.array([s.first for s in scenes])
         self.zoom = self._zooms()
 
-    def _position(self, frame: int) -> tuple[Scene, int]:
+    def shot_starts(self) -> list[float]:
+        """The decoded frame at which each shot should begin."""
+        return [(shot.first / reframe.FPS - self.offset) * self.timeline.fps for shot in self.shots]
+
+    def _position(self, frame: int, shot: int | None = None) -> tuple[Scene, int]:
         """Scene and frame inside it for a decoded frame number."""
         at = int((frame / self.timeline.fps + self.offset) * reframe.FPS + 1e-6)
+        if shot is not None:
+            at = min(max(at, self.shots[shot].first), self.shots[shot].last - 1)
         scene = self.scenes[max(0, int(np.searchsorted(self.starts, at, side="right")) - 1)]
         return scene, min(max(at - scene.first, 0), len(scene.panes[0].source) - 1)
 
@@ -282,9 +350,9 @@ class _Painter:
             zooms.append(zoom)
         return zooms
 
-    def paint(self, frame: np.ndarray, index: int, want_clean: bool) -> tuple[np.ndarray | None, np.ndarray]:
+    def paint(self, frame: np.ndarray, index: int, shot: int, want_clean: bool) -> tuple[np.ndarray | None, np.ndarray]:
         source_index = int(self.timeline.picks[index])
-        scene, at = self._position(source_index)
+        scene, at = self._position(source_index, shot)
         piece = next(i for i, (a, b, _) in enumerate(self.timeline.pieces) if a <= source_index < b)
         if scene.kind == "fit":
             picture = _fit(frame, scene.panes[0].source[at])
@@ -303,7 +371,7 @@ class _Painter:
             self.captioner.draw(picture, time, OUT_H * (CAPTION_Y_SPLIT if split else CAPTION_Y))
         if self.hook and time < HOOK_SECONDS:
             shown = min(1.0, time / 0.18 + 0.4, (HOOK_SECONDS - time) / 0.2)
-            captions.blend(picture, self.hook, OUT_H * (HOOK_Y_SPLIT if split else HOOK_Y), shown)
+            captions.blend(picture, self.hook, OUT_H * self.hook_y, shown)
         return clean, picture
 
 

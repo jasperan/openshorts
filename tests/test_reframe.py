@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from openshorts.media import MediaInfo
-from openshorts.reframe import FPS, Analysis, Shot, Track, _bars, _path, _shots, _speakers, plan
+from openshorts.reframe import FPS, Analysis, Shot, Track, _bars, _conversation, _path, _shots, _speakers, heads, plan
 
 WIDE = MediaInfo(1920, 1080, 30, 60, True, False, True)
 SECONDS = 12
@@ -116,3 +116,21 @@ def test_analysis_survives_json():
     after = Analysis.from_dict(json.loads(json.dumps(before.to_dict())))
     assert after.shots[0].tracks[0].window == track.window
     np.testing.assert_allclose(after.shots[0].tracks[0].talking, track.talking)
+
+
+def test_the_split_ends_when_only_one_person_goes_on_talking():
+    order = np.array([0] * 8 * FPS + [1] * 40 * FPS)
+    together = _conversation(order)
+    assert together[: 10 * FPS].all()
+    assert not together[15 * FPS :].any()
+    assert not _conversation(np.zeros(500, int)).any()
+    assert _conversation(np.array(([0] * 3 * FPS + [1] * 3 * FPS) * 6)).all()
+
+
+def test_heads_are_placed_where_the_viewer_sees_them():
+    track = person(0.5, height=0.2, y=0.4)
+    analysis = Analysis(0, LENGTH, (0, 0, 1, 1), [Shot(0, LENGTH, [track])])
+    (scene,) = plan(analysis, WIDE)
+    ((left, top, right, bottom),) = heads(analysis, scene, 10, WIDE)
+    assert (left + right) / 2 == pytest.approx(540, abs=2)
+    assert 0 < top < bottom < 1920

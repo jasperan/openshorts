@@ -198,8 +198,8 @@ class Captioner:
         return _sprite(draw_page([w.text for w in self.pages[index].words], spoken, self.style, self.language, scale))
 
 
-def draw_page(texts: list[str], spoken: int, style: Style, language: str = "en", scale: float = 1.0) -> Image.Image:
-    texts = [display(t, style) for t in texts]
+def arrange(texts: list[str], style: Style, language: str = "en") -> tuple[int, float, list[float], list[list[int]]]:
+    """Font size, width of a space, width of every word, and the words on each line. The editor uses it too."""
     size = style.size
     while True:
         font = _font(style.font, style.weight, size, language)
@@ -208,9 +208,14 @@ def draw_page(texts: list[str], spoken: int, style: Style, language: str = "en",
         lines = _wrap(widths, space, SAFE)
         widest = max(sum(widths[i] for i in line) + space * (len(line) - 1) for line in lines)
         if widest <= SAFE or size <= 36:
-            break
+            return size, space, widths, lines
         size = int(size * 0.92)
 
+
+def draw_page(texts: list[str], spoken: int, style: Style, language: str = "en", scale: float = 1.0) -> Image.Image:
+    texts = [display(t, style) for t in texts]
+    size, space, widths, lines = arrange(texts, style, language)
+    font = _font(style.font, style.weight, size, language)
     ascent, descent = font.getmetrics()
     line_height = round((ascent + descent) * 1.08)
     pad = 48
@@ -304,14 +309,25 @@ def _rgb(value: str) -> tuple[int, int, int]:
 # --- Hook -------------------------------------------------------------------------------------------------------------
 
 
+def hook_lines(text: str, language: str = "en") -> list[str]:
+    font = _font("InterTight.ttf", 750, 62, language)
+    words = text.split()
+    widths = [font.getlength(w) for w in words]
+    return [" ".join(words[i] for i in line) for line in _wrap(widths, font.getlength(" "), SAFE - 60)] if words else []
+
+
+def hook_size(text: str, language: str = "en") -> tuple[float, float]:
+    """Width and height of the tape in output pixels."""
+    font = _font("InterTight.ttf", 750, 62, language)
+    lines = hook_lines(text, language)
+    return max(font.getlength(line) for line in lines) + 60, len(lines) * round(sum(font.getmetrics()) * 1.12) + 14
+
+
 @functools.lru_cache(maxsize=16)
 def hook_sprite(text: str, language: str = "en") -> Sprite:
     """The line that opens the clip: dark type on white tape, one strip per line."""
     font = _font("InterTight.ttf", 750, 62, language)
-    words = text.split()
-    space = font.getlength(" ")
-    widths = [font.getlength(w) for w in words]
-    lines = [" ".join(words[i] for i in line) for line in _wrap(widths, space, SAFE - 60)]
+    lines = hook_lines(text, language)
     ascent, descent = font.getmetrics()
     step, pad = round((ascent + descent) * 1.12), 40
     canvas = (WIDTH, step * len(lines) + 2 * pad + 16)

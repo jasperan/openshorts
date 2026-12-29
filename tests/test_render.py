@@ -93,3 +93,16 @@ def test_a_failed_render_leaves_no_file(video, tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         render.render(video, info, Transcript("en", words), edit, analysis, tmp_path / "clip.mp4")
     assert not list(tmp_path.glob("*.mp4"))
+
+
+@pytest.mark.parametrize("off", [-1.6, -0.4, 0.7, 1.9])
+def test_the_framing_changes_on_the_very_frame_of_the_cut(off):
+    # Shots are found at 25 frames per second and drawn at 29.97, so the expected frame is rarely the real one.
+    frames = [np.full((36, 64, 3), 20 if i < 40 else 200, np.uint8) for i in range(80)]
+    shots = [shot for _, shot in render._with_shots(frames, [0, 40 + off])]
+    assert shots == [0] * 40 + [1] * 40
+
+
+def test_shots_before_the_clip_are_skipped():
+    frames = [np.full((36, 64, 3), 90, np.uint8)] * 20
+    assert {shot for _, shot in render._with_shots(frames, [-200, -90, 500])} == {1}
