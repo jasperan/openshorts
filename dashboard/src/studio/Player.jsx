@@ -69,7 +69,7 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
   }, [playing, report])
 
   useEffect(() => {
-    if (seek && video.current && kept.length) video.current.currentTime = toClip(kept, seek.t)
+    if (seek && video.current && kept.length) video.current.currentTime = toClip(kept, seek.t + 0.03)
   }, [seek, kept])
 
   const toggle = () => (video.current?.paused ? video.current.play() : video.current?.pause())
@@ -123,10 +123,10 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
         {src && (
           <div className="absolute inset-0 pointer-events-none" style={{ '--u': 'calc(100cqw / 1080)' }} aria-hidden="true">
             {hook && time < HOOK_SECONDS && (
-              <div className="absolute text-center -translate-y-1/2 text-balance" style={{ top: `${(drawn?.y ?? 0.14) * 100}%`, insetInline: 'calc(80 * var(--u))' }}>
+              <div className="absolute text-center -translate-y-1/2 text-balance" style={{ top: `${(drawn?.y ?? 0.14) * 100}%`, insetInline: 'calc(80 * var(--u))', font: '750 calc(62 * var(--u))/1.42 "Inter Tight"' }}>
                 <span
                   style={{
-                    font: '750 calc(62 * var(--u))/1.42 "Inter Tight"', color: '#111113', background: '#fff', padding: 'calc(9 * var(--u)) calc(30 * var(--u))',
+                    whiteSpace: drawn?.text === hook ? 'nowrap' : undefined, color: '#111113', background: '#fff', padding: 'calc(9 * var(--u)) calc(30 * var(--u))',
                     borderRadius: 'calc(20 * var(--u))', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', filter: 'drop-shadow(0 0 calc(14 * var(--u)) rgba(0,0,0,.35))',
                   }}
                 >
