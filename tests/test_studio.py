@@ -170,3 +170,37 @@ def test_correcting_a_word_renders_the_clip_that_says_it(fake, tmp_path):
     assert s.transcript(project_id).words[index].text == " Kounaves"
     wait(lambda: s.get(project_id)["clips"][0]["revision"] == 2)
     assert s.get(project_id)["clips"][1]["revision"] == 1
+
+
+def test_editing_a_clip_while_the_video_is_processed_does_not_stop_the_rest(fake, tmp_path, monkeypatch):
+    begun, edited = threading.Event(), threading.Event()
+    make = studio.make_clip
+
+    def slow(*args, progress, **kwargs):
+        if not begun.is_set():
+            begun.set()
+            edited.wait(5)
+        progress(0.5)
+        return make(*args, progress=progress, **kwargs)
+
+    monkeypatch.setattr(studio, "make_clip", slow)
+    s = Studio(tmp_path)
+    project_id = s.create(Options(), title="Talk")
+    (s.folder(project_id) / "source.mp4").write_bytes(b"")
+    s.start(project_id, s.folder(project_id) / "source.mp4")
+    begun.wait(5)
+    s.edit_clip(project_id, s.get(project_id)["clips"][0]["id"], {"style": "beat"})
+    edited.set()
+    wait(lambda: s.get(project_id)["state"] == "ready")
+    wait(lambda: all(c["state"] == "ready" for c in s.get(project_id)["clips"]))
+
+
+def test_an_edit_is_taken_up_again_after_a_restart(fake, tmp_path):
+    _s, project_id = ready_project(tmp_path)
+    path = tmp_path / project_id / "project.json"
+    data = json.loads(path.read_text())
+    data["clips"][0].update(state="queued", style="beat")
+    path.write_text(json.dumps(data))
+
+    again = Studio(tmp_path)
+    wait(lambda: again.get(project_id)["clips"][0]["revision"] == 2)

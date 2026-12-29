@@ -35,6 +35,10 @@ class Cancelled(Exception):
     pass
 
 
+class Superseded(Exception):
+    """The clip was edited while it was being rendered. A newer render is already queued."""
+
+
 class NotFound(LookupError):
     pass
 
@@ -105,6 +109,7 @@ class Studio:
         words = [Word(*word) for word in data["words"]]
         return {
             "language": data["language"],
+            "hook": data.get("hook", ""),
             "scenes": data["scenes"],
             "pages": {
                 name: [
@@ -305,7 +310,7 @@ class Studio:
                 continue
             a, b = (0.55 + 0.45 * (i + k) / len(clips) for k in (0, 1))
             report = stage(f"Making clip {i + 1} of {len(clips)}", a, b)
-            with contextlib.suppress(NotFound):  # the user may delete a clip while the rest are being made
+            with contextlib.suppress(NotFound, Superseded):  # deleted or edited while the rest are being made
                 self._render(project_id, clip["id"], clip["wanted"], source, info, transcript, report)
 
     def _render(
@@ -329,7 +334,7 @@ class Studio:
             with self._lock:
                 current = self._clip(self._project(project_id), clip_id)
                 if current["wanted"] != wanted:
-                    raise Cancelled
+                    raise Superseded
                 current["progress"] = round(fraction, 3)
 
         folder = self.root / project_id / "clips" / clip_id
@@ -377,7 +382,7 @@ class Studio:
             project = self.get(project_id)
             source = self.root / project_id / project["source"]
             self._render(project_id, clip_id, wanted, source, media.probe(source), self.transcript(project_id))
-        except (Cancelled, NotFound):
+        except (Superseded, NotFound):
             pass
         except Exception:
             log.exception("Clip %s of project %s failed", clip_id, project_id)
@@ -401,6 +406,7 @@ class Studio:
     # --- Storage ---
 
     def _load(self) -> None:
+        unfinished: list[tuple[str, str]] = []
         for path in self.root.glob("*/project.json"):
             try:
                 project = json.loads(path.read_text())
@@ -411,11 +417,14 @@ class Studio:
                 project.update(state="failed", error="The server stopped before this was finished. Press Try again.")
             for clip in project["clips"]:
                 if clip["state"] in ("queued", "rendering"):
-                    clip.update(
-                        state="ready" if clip["revision"] else "failed",
-                        error=None if clip["revision"] else "Interrupted",
+                    # An edit that was not rendered yet is taken up again. A first render waits for "Try again".
+                    clip.update(state="queued") if clip["revision"] else clip.update(
+                        state="failed", error="Interrupted"
                     )
             self._projects[project["id"]] = project
+            unfinished += [(project["id"], clip["id"]) for clip in project["clips"] if clip["state"] == "queued"]
+        for project_id, clip_id in unfinished:
+            self.render_clip(project_id, clip_id)
 
     def expire(self, hours: float) -> None:
         """Delete finished projects older than `hours`."""
