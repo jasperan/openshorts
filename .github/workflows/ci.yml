@@ -2,21 +2,32 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
-      - name: Unit and architecture tests (stdlib only)
-        run: python -m unittest discover -p 'test_*.py' -v
+          python-version: ${{ matrix.python }}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: uv sync --frozen --extra cloud
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
 
   dashboard:
     runs-on: ubuntu-latest
@@ -33,3 +44,13 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t openshorts .
+      - run: |
+          docker run -d --name app -p 127.0.0.1:5175:5175 openshorts
+          for _ in $(seq 30); do curl -sf http://localhost:5175/api/system && break; sleep 1; done
+          curl -sf http://localhost:5175/ | grep -q '<div id="root">'
