@@ -118,12 +118,13 @@ def _clip(args: argparse.Namespace) -> int:
                 result |= {"file": str(path), "length": round(length, 2)}
                 _say(f"   {path}  {length:.0f}s")
             results.append(result)
+    summary = json.dumps(
+        {"title": title, "language": transcript.language, "clips": results}, ensure_ascii=False, indent=2
+    )
+    if not args.list:
+        (args.output / "clips.json").write_text(summary + "\n", encoding="utf-8")
     if args.json:
-        print(
-            json.dumps(
-                {"title": title, "language": transcript.language, "clips": results}, ensure_ascii=False, indent=2
-            )
-        )
+        print(summary)
     elif not args.list:
         _say(
             f"\n{len(results)} clip{'s' * (len(results) != 1)} in {args.output}/ after {_clock(time.monotonic() - began)}"
