@@ -23,6 +23,7 @@ FPS = speaker.FPS
 DETECT_EVERY = 3
 DETECT_WIDTH = 960  # plenty for a face in a wide shot, and five times faster than 1080p
 FACE_WIDTH = 1280  # the speaker network needs to see lips
+GLANCE_EVERY = 5
 LAYOUTS = ("auto", "speaker", "split", "fit")
 OUT_W, OUT_H = 1080, 1920
 
@@ -42,6 +43,7 @@ class Shot:
     first: int
     last: int  # exclusive
     tracks: list[Track]
+    floor: float = 1.0  # the top of a name bar at the bottom of the picture, if one appears
 
 
 @dataclass(slots=True)
@@ -56,7 +58,7 @@ class Analysis:
             "start": self.start, "frames": self.frames, "area": self.area,
             "shots": [
                 {
-                    "first": s.first, "last": s.last,
+                    "first": s.first, "last": s.last, "floor": s.floor,
                     "tracks": [
                         {
                             "boxes": np.round(t.boxes, 4).tolist(), "seen": round(t.seen, 3), "window": t.window,
@@ -82,6 +84,7 @@ class Analysis:
                     )
                     for t in s["tracks"]
                 ],
+                s["floor"],
             )
             for s in data["shots"]
         ]  # fmt: skip
@@ -101,6 +104,7 @@ def analyse(
     changes: list[float] = []
     detections: dict[int, np.ndarray] = {}
     row_peak, column_peak = np.zeros(height), np.zeros(width)
+    glances: list[np.ndarray] = []  # tiny grey pictures, five a second
     previous, count = None, 0
     workers = 4
     detectors = deque(_detector(width, height) for _ in range(workers))
@@ -117,6 +121,9 @@ def analyse(
             small = small.astype(np.int16)
             changes.append(0.0 if previous is None else float(np.abs(small - previous).mean()))
             previous = small
+            if index % GLANCE_EVERY == 0:
+                tiny = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+                glances.append(cv2.cvtColor(tiny, cv2.COLOR_BGR2GRAY))
             if index % FPS == 0:
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 row_peak = np.maximum(row_peak, np.percentile(gray, 98, axis=1))
@@ -135,7 +142,12 @@ def analyse(
     left, right = _bars(column_peak)
     top, bottom = _bars(row_peak)
     shots = [
-        Shot(first, last, _track({i - first: d for i, d in detections.items() if first <= i < last}, last - first))
+        Shot(
+            first,
+            last,
+            _track({i - first: d for i, d in detections.items() if first <= i < last}, last - first),
+            _floor(glances[-(-first // GLANCE_EVERY) : -(-last // GLANCE_EVERY)]),
+        )
         for first, last in _shots(changes)
     ]
     analysis = Analysis(start, count, (left, top, right, bottom), shots)
@@ -161,6 +173,27 @@ def _shots(changes: list[float]) -> list[tuple[int, int]]:
     if len(values) - cuts[-1] < 8 and len(cuts) > 1:
         cuts.pop()
     return list(zip(cuts, [*cuts[1:], len(values)], strict=True))
+
+
+def _floor(glances: list[np.ndarray]) -> float:
+    """Where a name bar starts, or 1. Cut down to a vertical picture, such a bar shows half a name.
+
+    A bar is a wide block low in the picture that arrives within a second and then does not change at all. People and
+    the things they move never fill a rectangle like that.
+    """
+    height, width = (90, 160)
+    for i in range(2, len(glances) - 7):
+        held = np.stack(glances[i + 3 : i + 8]).astype(np.int16)
+        new = (np.abs(held[0] - glances[i - 2]) > 22) & (np.ptp(held, axis=0) < 8)
+        new[: round(0.6 * height)] = False
+        rows = np.flatnonzero(new.mean(axis=1) > 0.3)
+        if not 0.03 * height <= len(rows) <= 0.3 * height:
+            continue
+        band = new[rows[0] : rows[-1] + 1]
+        columns = np.flatnonzero(band.mean(axis=0) > 0.5)
+        if len(columns) >= 0.25 * width and band[:, columns[0] : columns[-1] + 1].mean() > 0.75:
+            return float(rows[0] / height)
+    return 1.0
 
 
 def _bars(peaks: np.ndarray) -> tuple[float, float]:
@@ -339,7 +372,7 @@ def plan(analysis: Analysis, info: media.MediaInfo, layout: str = "auto") -> lis
 
 
 def _plan_shot(analysis: Analysis, shot: Shot, info: media.MediaInfo, layout: str) -> Iterator[Scene]:
-    left, top, right, bottom = analysis.area
+    left, top, right, bottom = area = analysis.area
     aspect = (right - left) * info.width / ((bottom - top) * info.height)
     whole = Pane(np.tile([left, top, right - left, bottom - top], (shot.last - shot.first, 1)), (0, 0, OUT_W, OUT_H))
     if aspect <= OUT_W / OUT_H * 1.02:  # already vertical
@@ -350,9 +383,14 @@ def _plan_shot(analysis: Analysis, shot: Shot, info: media.MediaInfo, layout: st
         yield Scene(shot.first, shot.last, "fit", [whole])
         return
 
+    chins = max(float(np.median(t.boxes[:, 1] + t.boxes[:, 3] / 2)) for t in tracks)
+    if chins + 0.05 < shot.floor - 0.01 < bottom:
+        bottom = shot.floor - 0.01
+        area = (left, top, right, bottom)
+
     order = _speakers(shot)
     talked = [i for i, _ in sorted(_shares(order, shot).items(), key=lambda item: -item[1])]
-    apart = len(tracks) > 1 and _apart(tracks, info, analysis.area)
+    apart = len(tracks) > 1 and _apart(tracks, info, area)
     if layout == "split" and apart:
         together = np.ones(len(order), bool)
     elif layout == "auto" and apart and len(tracks) == 2:
@@ -382,7 +420,7 @@ def _plan_shot(analysis: Analysis, shot: Shot, info: media.MediaInfo, layout: st
         else:
             track = tracks[order[begin]]
             part = Track(track.boxes[begin:i], track.seen, window=track.window)
-            camera = _camera(part, info, analysis.area, OUT_W / OUT_H, 0.17, 0.36)
+            camera = _camera(part, info, area, OUT_W / OUT_H, 0.17, 0.36)
             yield Scene(shot.first + begin, shot.first + i, "speaker", [Pane(camera, (0, 0, OUT_W, OUT_H))])
         begin = i
 
@@ -477,6 +515,7 @@ def _camera(
 ) -> np.ndarray:
     """Crop rectangles that keep the face at height `eye`, filling `face` of the crop, inside `area`."""
     left, top, right, bottom = track.window or area
+    bottom = min(bottom, area[3])
     width_px, height_px = (right - left) * info.width, (bottom - top) * info.height
     largest = min(height_px, width_px / aspect)
     # Zoom towards small faces, but never so far that the picture turns to mush.

@@ -4,7 +4,20 @@ import numpy as np
 import pytest
 
 from openshorts.media import MediaInfo
-from openshorts.reframe import FPS, Analysis, Shot, Track, _bars, _conversation, _path, _shots, _speakers, heads, plan
+from openshorts.reframe import (
+    FPS,
+    Analysis,
+    Shot,
+    Track,
+    _bars,
+    _conversation,
+    _floor,
+    _path,
+    _shots,
+    _speakers,
+    heads,
+    plan,
+)
 
 WIDE = MediaInfo(1920, 1080, 30, 60, True, False, True)
 SECONDS = 12
@@ -134,3 +147,18 @@ def test_heads_are_placed_where_the_viewer_sees_them():
     ((left, top, right, bottom),) = heads(analysis, scene, 10, WIDE)
     assert (left + right) / 2 == pytest.approx(540, abs=2)
     assert 0 < top < bottom < 1920
+
+
+def test_a_name_bar_is_found_and_cropped_away():
+    rng = np.random.default_rng(3)
+    wall = rng.integers(40, 90, (90, 160), np.uint8)
+    bar = wall.copy()
+    bar[70:82, 12:140] = 230
+    assert _floor([wall] * 10 + [bar] * 20) == pytest.approx(70 / 90)
+    moving = [np.roll(wall, i, axis=1) for i in range(30)]
+    assert _floor(moving) == _floor([wall] * 30) == _floor([wall, bar]) == 1.0
+
+    shot = Shot(0, LENGTH, [person(0.5)], floor=0.78)
+    (scene,) = plan(Analysis(0, LENGTH, (0, 0, 1, 1), [shot]), WIDE)
+    _, top, _, height = scene.panes[0].source[0]
+    assert top + height <= 0.78

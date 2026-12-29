@@ -221,6 +221,7 @@ def test_stopping_marks_the_clips_that_were_not_made(fake, tmp_path, monkeypatch
         for _ in range(500):
             progress(0.1)
             time.sleep(0.01)
+        return 5.0
 
     monkeypatch.setattr(studio, "make_clip", slow)
     s = Studio(tmp_path)
