@@ -12,8 +12,11 @@ const UNSPACED = ['ja', 'zh', 'yue', 'th', 'lo', 'km', 'my']
 
 const u = (pixels) => `calc(${pixels} * var(--u))`
 
-/** One caption drawn with the measurements the renderer uses. `--u` is the size of one output pixel (1080 wide). */
-export function CaptionLine({ words, spoken, style, language }) {
+/**
+ * One caption drawn with the measurements the renderer uses. `--u` is the size of one output pixel (1080 wide).
+ * `lines` and `size` come from the renderer, so the preview breaks lines where the file does.
+ */
+export function CaptionLine({ words, spoken, style, language, lines = [words.map((_, i) => i)], size = style.size }) {
   const space = UNSPACED.includes(language) ? '' : ' '
   return (
     <span
@@ -22,46 +25,41 @@ export function CaptionLine({ words, spoken, style, language }) {
       style={{
         fontFamily: `"${FAMILY[style.font]}"`,
         fontWeight: style.weight,
-        fontSize: u(style.size),
+        fontSize: u(size),
         lineHeight: 1.3,
         color: style.color,
         display: 'inline-block',
-        maxWidth: u(900),
-        textWrap: 'balance',
+        whiteSpace: 'nowrap',
         paintOrder: 'stroke fill',
         WebkitTextStroke: style.stroke ? `${u(style.stroke * 2)} #000` : undefined,
         filter: style.plate ? undefined : `drop-shadow(0 ${u(4)} ${u(8)} rgba(0,0,0,.75))`,
       }}
     >
-      {style.plate && (
-        <span style={{ background: style.plate, borderRadius: u(14), padding: `${u(5)} ${u(22)}`, margin: `0 ${u(-22)}`, boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' }}>
-          {words.slice(0, spoken + 1).join(space)}
-        </span>
-      )}
-      {style.plate && <span style={{ visibility: 'hidden' }}>{space}{words.slice(spoken + 1).join(space)}</span>}
-      {!style.plate && words.map((word, i) => {
-        const active = i === spoken
-        return (
-          <span key={i}>
-            {i > 0 && space}
-            <span
-              style={{
-                display: 'inline-block',
-                opacity: i > spoken ? style.ahead : 1,
-                color: active && style.active ? style.active : undefined,
-                WebkitTextStroke: active && style.box ? '0' : undefined,
-                background: active && style.box ? style.box : undefined,
-                borderRadius: style.box ? u(14) : undefined,
-                margin: active && style.box ? `0 ${u(-12)}` : undefined,
-                padding: active && style.box ? `0 ${u(12)}` : undefined,
-              }}
-            >
-              {word}
+      {lines.map((line) => (
+        <span key={line[0]} style={{ display: 'block' }}>
+          {style.plate ? <Plate words={line.map((i) => words[i])} shown={spoken - line[0] + 1} color={style.plate} space={space} /> : line.map((i) => (
+            <span key={i}>
+              {i > line[0] && space}
+              <span style={{ display: 'inline-block', opacity: i > spoken ? style.ahead : 1, ...(i === spoken && highlight(style)) }}>{words[i]}</span>
             </span>
-          </span>
-        )
-      })}
+          ))}
+        </span>
+      ))}
     </span>
+  )
+}
+
+function highlight(style) {
+  if (!style.box) return { color: style.active || undefined }
+  return { WebkitTextStroke: '0', background: style.box, borderRadius: u(14), margin: `0 ${u(-12)}`, padding: `0 ${u(12)}` }
+}
+
+function Plate({ words, shown, color, space }) {
+  return (
+    <>
+      {shown > 0 && <span style={{ background: color, borderRadius: u(14), padding: `${u(5)} ${u(22)}`, margin: `0 ${u(-22)}` }}>{words.slice(0, shown).join(space)}</span>}
+      <span style={{ visibility: 'hidden' }}>{shown > 0 && space}{words.slice(Math.max(0, shown)).join(space)}</span>
+    </>
   )
 }
 

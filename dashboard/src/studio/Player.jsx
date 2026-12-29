@@ -42,11 +42,19 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
   }, [projectId, clip.id, clip.revision])
 
   const kept = useMemo(() => clip.kept || [], [clip.kept])
+  const pending = clip.state !== 'ready' // the picture is still the last version of the clip
   const report = useCallback((t) => {
+    // What was just cut is skipped at once, before the new file exists.
+    const at = toSource(kept, t)
+    const hidden = pending && clip.cuts.find(([from, to]) => from <= at && at < to - 0.05)
+    if (hidden && video.current && !video.current.paused) {
+      const next = toClip(kept, hidden[1])
+      if (next !== null && next > t) video.current.currentTime = next
+    }
     setTime(t)
     position.current = { id: clip.id, time: t }
     if (kept.length) onTime(toSource(kept, t))
-  }, [clip.id, kept, onTime])
+  }, [clip.id, clip.cuts, pending, kept, onTime])
 
   // Follow the picture frame by frame while it plays: timeupdate fires only four times a second.
   useEffect(() => {
@@ -65,6 +73,15 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
   }, [seek, kept])
 
   const toggle = () => (video.current?.paused ? video.current.play() : video.current?.pause())
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== ' ' || event.target.closest('input, textarea, select, button, a, video, [role=radio]')) return
+      event.preventDefault()
+      toggle()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const src = clip.urls.preview && getApiUrl(clip.urls.preview)
   const style = styles?.find((s) => s.id === clip.style)
   const length = clip.length || 0
@@ -73,13 +90,15 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
   const page = pages?.find(([start, end]) => start <= time && time < end)
   const spoken = page ? page[2].filter(([, start]) => start <= time).length - 1 : -1
   // A dubbed clip shows its opening line in the new language, which is known once the file is ready.
-  const hook = clip.dub && clip.state === 'ready' && data?.id === clip.id && clip.hook ? data.hook : clip.hook
+  const drawn = data?.id === clip.id ? data.hook : null
+  const hook = clip.dub && !pending && clip.hook && drawn ? drawn.text : clip.hook
+  const hookLines = drawn?.text === hook ? drawn.lines : [hook]
   const split = data?.id === clip.id && data.scenes.findLast(([start]) => start <= time + 0.01)?.[1] === 'split'
 
   return (
     <div className="w-full flex flex-col items-center gap-2.5 min-h-0 flex-1 justify-center">
       <div
-        className="relative aspect-[9/16] w-auto h-[58dvh] lg:h-auto lg:flex-1 lg:min-h-0 max-h-[820px] rounded-lg overflow-hidden bg-surface"
+        className="relative aspect-[9/16] w-auto h-[36dvh] lg:h-auto lg:flex-1 lg:min-h-0 max-h-[820px] rounded-lg overflow-hidden bg-surface"
         style={{ containerType: 'inline-size' }}
         onClick={src ? toggle : undefined}
       >
@@ -104,20 +123,20 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
         {src && (
           <div className="absolute inset-0 pointer-events-none" style={{ '--u': 'calc(100cqw / 1080)' }} aria-hidden="true">
             {hook && time < HOOK_SECONDS && (
-              <div className="absolute text-center -translate-y-1/2 text-balance" style={{ top: split ? '10%' : '14%', insetInline: 'calc(140 * var(--u))' }}>
+              <div className="absolute text-center -translate-y-1/2 text-balance" style={{ top: `${(drawn?.y ?? 0.14) * 100}%`, insetInline: 'calc(80 * var(--u))' }}>
                 <span
                   style={{
                     font: '750 calc(62 * var(--u))/1.42 "Inter Tight"', color: '#111113', background: '#fff', padding: 'calc(9 * var(--u)) calc(30 * var(--u))',
                     borderRadius: 'calc(20 * var(--u))', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', filter: 'drop-shadow(0 0 calc(14 * var(--u)) rgba(0,0,0,.35))',
                   }}
                 >
-                  {hook}
+                  {hookLines.map((line, i) => <span key={i}>{i > 0 && <br />}{line}</span>)}
                 </span>
               </div>
             )}
             {page && style?.font && (
               <div className="absolute inset-x-0 text-center -translate-y-1/2" style={{ top: split ? '50%' : '70%' }}>
-                <CaptionLine words={page[2].map(([text]) => text)} spoken={spoken} style={style} language={data.language} />
+                <CaptionLine words={page[2].map(([text]) => text)} spoken={spoken} style={style} language={data.language} size={page[3]} lines={page[4]} />
               </div>
             )}
           </div>

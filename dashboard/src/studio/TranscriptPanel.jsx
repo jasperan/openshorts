@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clock } from '../config'
 
-const CONTEXT = 60 // seconds of transcript shown around the clip
+const wide = () => window.matchMedia('(min-width: 1024px)').matches
 
 /** The clip as text. Selecting words is how it is trimmed, cut and corrected. */
 export default function TranscriptPanel({ transcript, clip, time, onSeek, onChange, onFix, onAdd }) {
   const [selection, setSelection] = useState(null) // [anchor, head] word indexes
   const [fixing, setFixing] = useState(null)
+  // Seconds of transcript around the clip. On a phone the panel is part of the page, so it starts at the clip.
+  const [context, setContext] = useState(() => (wide() ? 60 : 3))
   const dragging = useRef(false)
   const first = useRef(null)
   const { words, sentences } = transcript
@@ -19,14 +21,13 @@ export default function TranscriptPanel({ transcript, clip, time, onSeek, onChan
     const result = []
     sentences.forEach((begin, n) => {
       const end = sentences[n + 1] ?? words.length
-      if (words[end - 1][2] >= clip.start - CONTEXT && words[begin][1] <= clip.end + CONTEXT) result.push([begin, end])
+      if (words[end - 1][2] >= clip.start - context && words[begin][1] <= clip.end + context) result.push([begin, end])
     })
     return result
-  }, [sentences, words, clip.start, clip.end])
+  }, [sentences, words, clip.start, clip.end, context])
 
   useEffect(() => {
-    // On a phone the panel is part of the page, and scrolling to the clip would hide the player.
-    if (window.matchMedia('(min-width: 1024px)').matches) first.current?.scrollIntoView({ block: 'center' })
+    if (wide()) first.current?.scrollIntoView({ block: 'center' })
   }, [])
 
   useEffect(() => {
@@ -62,21 +63,24 @@ export default function TranscriptPanel({ transcript, clip, time, onSeek, onChan
   const onKey = (event) => {
     if (event.target.tagName === 'INPUT') return
     if (event.key === 'Escape') setSelection(null)
-    if (!selection) return
-    if (event.key === 'Backspace' || event.key === 'Delete') { event.preventDefault(); if (allCut) restore(); else if (inside(from) && inside(to)) cut() }
+    if (selection && (event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); if (allCut) restore(); else if (inside(from) && inside(to)) cut() }
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      const current = selection ? selection[1] : Number(event.target.dataset.i)
+      if (Number.isNaN(current)) return
       event.preventDefault()
-      const next = Math.max(0, Math.min(words.length - 1, selection[1] + (event.key === 'ArrowRight' ? 1 : -1)))
-      setSelection(event.shiftKey ? [selection[0], next] : [next, next])
+      const next = Math.max(0, Math.min(words.length - 1, current + (event.key === 'ArrowRight' ? 1 : -1)))
+      setSelection(event.shiftKey && selection ? [selection[0], next] : [next, next])
       event.currentTarget.querySelector(`[data-i="${next}"]`)?.focus()
     }
   }
 
+  const tabbable = selection ? selection[1] : words.findIndex((_, i) => inside(i)) // the one word Tab lands on
   let marked = false
   return (
     <div className="flex flex-col min-h-full" onKeyDown={onKey}>
       {clip.reason && clip.picked_by !== 'you' && <Why clip={clip} />}
       <div className="px-4 py-4 text-[15px] leading-[1.75] select-none flex-1" style={{ touchAction: 'pan-y' }}>
+        {context < 60 && <button onClick={() => setContext(60)} className="text-[13px] text-ink2 underline mb-3">Show what is said before and after</button>}
         {groups.map(([begin, end]) => {
           const live = inside(begin) || inside(end - 1)
           const mark = live && !marked
@@ -91,7 +95,7 @@ export default function TranscriptPanel({ transcript, clip, time, onSeek, onChan
                   const now = time !== null && time >= start && time < Math.min(stop + 0.05, words[i + 1]?.[1] ?? Infinity) && inside(i)
                   return (
                     <span
-                      key={i} data-i={i} tabIndex={0} role="button"
+                      key={i} data-i={i} tabIndex={i === tabbable ? 0 : -1} role="button"
                       onPointerDown={(e) => {
                         if (e.button) return
                         e.target.releasePointerCapture?.(e.pointerId)
@@ -101,7 +105,7 @@ export default function TranscriptPanel({ transcript, clip, time, onSeek, onChan
                         if (inside(i) && !e.shiftKey) onSeek(start)
                       }}
                       onPointerEnter={() => dragging.current && setSelection((s) => (s ? [s[0], i] : [i, i]))}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelection((s) => (e.shiftKey && s ? [s[0], i] : [i, i])); if (inside(i)) onSeek(start) } }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setSelection((s) => (e.shiftKey && s ? [s[0], i] : [i, i])); if (inside(i)) onSeek(start) } }}
                       onDoubleClick={() => setFixing(i)}
                       className={`cursor-pointer rounded-[3px] py-0.5 ${chosen ? 'bg-ink text-background' : now ? 'bg-marker text-white' : inside(i) ? 'text-ink hover:bg-raised' : 'text-ink3 hover:text-ink2'} ${isCut(i) && inside(i) ? 'line-through decoration-2 decoration-marker !text-ink3' : ''}`}
                     >

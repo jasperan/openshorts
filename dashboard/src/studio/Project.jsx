@@ -112,7 +112,7 @@ export default function Project({ id, clipId, system, keys, go }) {
         <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[264px_minmax(0,1fr)_minmax(360px,420px)]">
           <Rail project={project} selected={clip.id} onRetry={!working && project.state !== 'ready' ? () => act('/retry', { method: 'POST' }) : null} />
 
-          <section className="min-h-0 flex flex-col items-center justify-center gap-3 p-4 lg:border-x border-line order-first lg:order-none" aria-label="Preview">
+          <section className="min-h-0 flex flex-col items-center justify-center gap-1 lg:gap-3 p-2 lg:p-4 lg:border-x border-line order-first lg:order-none sticky lg:static top-0 z-20 bg-background" aria-label="Preview">
             <Player clip={clip} projectId={id} styles={system?.styles} seek={seek} onTime={setSourceTime} />
             <div className="w-full max-w-[420px] flex items-center gap-2">
               <Status clip={clip} onRetry={() => act(`/clips/${clip.id}/render`, { method: 'POST' })} />
@@ -139,7 +139,7 @@ export default function Project({ id, clipId, system, keys, go }) {
                 </button>
               ))}
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto scroll-thin" role="tabpanel">
+            <div className="flex-1 min-h-0 lg:overflow-y-auto scroll-thin" role="tabpanel">
               {tab === 'words' && transcript && (
                 <TranscriptPanel key={clip.id} transcript={transcript} clip={clip} time={sourceTime} onSeek={(t) => setSeek({ t })} onChange={change} onFix={fixWord} onAdd={addClip} />
               )}
@@ -180,14 +180,11 @@ function Rail({ project, selected, onRetry }) {
               className={`flex gap-3 p-2 rounded-lg transition-colors ${selected === clip.id ? 'bg-raised' : 'hover:bg-surface'}`}
             >
               <span className="relative w-[54px] h-24 rounded overflow-hidden bg-raised border border-line shrink-0 flex items-center justify-center">
-                {clip.urls.poster ? <img src={getApiUrl(clip.urls.poster)} alt="" className="w-full h-full object-cover" /> : clip.state === 'failed' ? <span className="text-negative text-[11px]">Failed</span> : <span className="timecode">{Math.round(clip.progress * 100)}%</span>}
+                {clip.urls.poster ? <img src={getApiUrl(clip.urls.poster)} alt="" className="w-full h-full object-cover" /> : clip.state === 'failed' ? <span className="text-ink2 text-[11px]">{clip.error === 'Stopped' ? 'Stopped' : 'Failed'}</span> : <span className="timecode">{Math.round(clip.progress * 100)}%</span>}
               </span>
               <span className="min-w-0 py-0.5">
                 <span className="block text-[13px] leading-snug line-clamp-3">{clip.title}</span>
-                <span className="mt-1.5 flex items-center gap-2 timecode">
-                  {clock(clip.length || clip.end - clip.start)}
-                  {clip.score > 0 && <span title={clip.reason}>score {clip.score}</span>}
-                </span>
+                <span className="block mt-1.5 timecode">{clock(clip.length || clip.end - clip.start)} from {clock(clip.start)}</span>
               </span>
             </a>
           </li>
