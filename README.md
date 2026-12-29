@@ -1,266 +1,128 @@
-# OpenShorts.app
+<h1><img src="dashboard/public/logo.svg" height="28" alt=""> OpenShorts</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Open Source](https://badges.frapsoft.com/os/v1/open-source.svg?v=103)](https://opensource.org/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](http://makeapullrequest.com)
+Turns a long video into vertical clips with captions, on your own computer. It finds the good parts, keeps whoever is speaking in the frame, and lets you edit each clip by its transcript. No account, no key, no watermark.
 
-**Free & open source AI video platform** with 3 tools in one: **Clip Generator**, **AI Shorts (UGC videos with AI actors)**, and **YouTube Studio**. Self-hosted with Docker. No watermarks, no limits.
+![Left: the original video with the part OpenShorts shows marked in red. Right: the finished clip. The frame moves to the guest when he starts to answer, then two people share a split screen.](docs/demo.webp)
 
-## A new cut of OpenShorts
+<sub>Left, the original with the chosen frame in red. Right, the finished clip. Footage: NASA (public domain) and <a href="https://commons.wikimedia.org/wiki/File:Technoculture-on-EuroScientist_-9_Sabina_Lonelli.webm">Federica Bressan</a> (CC BY 3.0).</sub>
 
-A film-led entrance, warm editorial typography, and a focused dark editing workspace. The landing page opens the existing studio directly.
+## Start
 
-![OpenShorts film-led landing page](docs/visuals/desktop.jpg)
+With Docker:
 
-<details><summary>Inside the studio · mobile layout</summary>
-
-![OpenShorts editing workspace](docs/visuals/studio.jpg)
-<img src="docs/visuals/mobile.jpg" alt="OpenShorts responsive landing page" width="320">
-
-</details>
-
-Actual browser captures; the coastal film still is an original generated illustration, not processed customer footage. Local editing and optional external providers remain distinct. [Visual notes and asset provenance](docs/visuals/README.md).
-
-<div align="center">
-
-**[View Interactive Presentation](docs/slides/presentation.html)** | Animated overview of the project
-
-</div>
-
-<table>
-<tr>
-<td><img src="docs/slides/slide-01.png" alt="Title" width="400"/></td>
-<td><img src="docs/slides/slide-02.png" alt="Overview" width="400"/></td>
-</tr>
-<tr>
-<td><img src="docs/slides/slide-03.png" alt="Architecture" width="400"/></td>
-<td><img src="docs/slides/slide-04.png" alt="Features" width="400"/></td>
-</tr>
-<tr>
-<td><img src="docs/slides/slide-05.png" alt="Tech Stack" width="400"/></td>
-<td><img src="docs/slides/slide-06.png" alt="Getting Started" width="400"/></td>
-</tr>
-</table>
-
-![OpenShorts Demo](https://github.com/kamilstanuch/Autocrop-vertical/blob/main/churchil_queen_vertical_short.gif?raw=true)
-
-### Video Tutorial: How it works
-[![OpenShorts Tutorial](https://img.youtube.com/vi/xlyjD1qCaX0/maxresdefault.jpg)](https://www.youtube.com/watch?v=xlyjD1qCaX0 "Click to watch the video on YouTube")
-
-*Click the image above to watch the full walkthrough.*
-
----
-
-## 3 Tools in 1 Platform
-
-### 1. Clip Generator
-Turn long YouTube videos or local uploads into viral-ready 9:16 shorts for TikTok, Instagram Reels, and YouTube Shorts.
-
-![Clip Generator](screenshots/clip-generator.png)
-
-![Clip Results](screenshots/clip-results.png)
-
-### 2. AI Shorts (UGC Video Creator)
-Generate marketing videos with AI actors for **any product or business**. No camera, no studio, no influencer budget. Just describe your product or paste a URL.
-
-![AI Shorts Setup](screenshots/ai-shorts.png)
-
-- **Two cost modes**: Low Cost (~$0.55/video) and Premium (~$2/video)
-- Works for any business: SaaS, restaurants, e-commerce, coaching, local businesses
-- AI-generated actors with lip-sync, voiceover, b-roll, and TikTok-style subtitles
-- Choose from a shared avatar gallery or upload your own photo
-- Publish directly to TikTok, Instagram, and YouTube
-
-### 3. YouTube Studio
-Complete free AI YouTube toolkit: thumbnails, titles, descriptions, and direct publishing.
-
-![YouTube Studio](screenshots/youtube-studio.png)
-
-- AI thumbnail generator with face overlay
-- 10 viral title suggestions with refinement chat
-- Auto-generated descriptions with chapter timestamps
-- One-click publish to YouTube
-
-### UGC Video Gallery
-All generated videos and avatars are saved to a public gallery with SEO pages for each video.
-
-![UGC Gallery](screenshots/ugc-gallery.png)
-
-- Public gallery page with hover-to-play (`/gallery`)
-- Individual SEO video pages with og:video meta tags (`/video/{id}`)
-- JSON-LD structured data for search engines
-- Avatar gallery with prompt history
-
----
-
-## Key Features
-
-### Clip Generator
-- **Viral Moment Detection**: a local Ollama model (`qwen3.5:4b` by default) reads the timestamped transcript and scene boundaries and returns 3-15 scored moments, with a rule-based fallback when the model is unavailable
-- **Smart 9:16 Cropping**: Dual-mode AI reframing — TRACK mode (MediaPipe + YOLOv8 face tracking) and GENERAL mode (blurred background)
-- **Auto Subtitles**: faster-whisper with word-level timestamps, styled and burned into clips
-- **AI Voice Dubbing**: ElevenLabs integration for 30+ languages with voice cloning
-- **Hook Text Overlays**: AI-generated attention-grabbing text overlays
-- **AI Video Effects**: the local Ollama vision model (`minicpm-v` by default) writes FFmpeg filters for professional effects
-
-### AI Shorts Pipeline
-1. **Analyze**: Scrape website URL + web research, or generate from manual description
-2. **Script**: AI writes viral scripts (hook - problem - solution - CTA format)
-3. **Actor**: Generate AI actors with Flux 2 Pro or select from shared gallery
-4. **Voice**: ElevenLabs TTS voiceover (English/Spanish, male/female)
-5. **Video**: Talking head generation (Hailuo 2.3 Fast img2video + VEED Lipsync)
-6. **B-roll**: AI-generated visuals with Ken Burns effect
-7. **Composite**: FFmpeg final assembly with subtitles and hook overlays
-8. **Publish**: Direct posting to TikTok, Instagram Reels, YouTube Shorts via Upload-Post
-
-### YouTube Studio
-- AI-powered title generation with 10 viral options
-- Interactive refinement chat for titles
-- AI thumbnail generation with custom face + background
-- Auto descriptions with chapter timestamps from Whisper transcript
-- Direct YouTube publishing via Upload-Post
-
-### Social Publishing
-- One-click posting to TikTok, Instagram Reels, and YouTube Shorts
-- Schedule posts for later
-- Upload-Post integration with async uploads
-
-### Infrastructure
-- S3 cloud backup (private bucket for clips, public bucket for gallery/avatars)
-- SEO gallery pages served by FastAPI with JSON-LD structured data
-- Shared avatar gallery across all users
-- Async job queue with configurable concurrency
-
----
-
-## Requirements
-
-- **Docker & Docker Compose**
-- **Ollama** on the host ([install](https://ollama.com)) with `qwen3.5:4b` — runs the clip analysis, the titles and the effects
-- **Google Gemini API Key** ([Free — get it here](https://aistudio.google.com/app/apikey)) — required for the AI Shorts script and the thumbnail image
-- **fal.ai API Key** ([Pay-per-use](https://fal.ai)) — required for AI Shorts (actor generation, video, lip-sync)
-- **ElevenLabs API Key** ([Free tier](https://elevenlabs.io)) — required for voiceover/dubbing
-- **Upload-Post API Key** (Optional, [free tier](https://upload-post.com)) — for direct social posting
-
----
-
-## Getting Started
-
-### 1. Clone
 ```bash
 git clone https://github.com/jasperan/openshorts.git
 cd openshorts
-```
-
-### 2. Configure (optional)
-```bash
-cp .env.example .env
-# Edit .env with your AWS keys for S3 backup
-```
-
-### 3. Launch
-```bash
 docker compose up --build
 ```
 
-### 4. Open Dashboard
-Navigate to **`http://localhost:5175`**
+Open <http://localhost:5175> and drop in a video.
 
-1. Go to **Settings** and enter your API keys (Gemini, fal.ai, ElevenLabs, Upload-Post); the Ollama endpoint and model are checked in the same tab
-2. **Clip Generator**: Paste a YouTube URL or upload a video to generate viral shorts
-3. **AI Shorts**: Describe your product or paste a URL to generate UGC marketing videos
-4. **YouTube Studio**: Generate thumbnails, titles, and descriptions for YouTube
-5. **UGC Gallery**: Browse all generated videos and avatars
+Without Docker you need [FFmpeg](https://ffmpeg.org/download.html), [uv](https://docs.astral.sh/uv/) and Node.js 20 or newer:
 
----
+```bash
+git clone https://github.com/jasperan/openshorts.git
+cd openshorts
+npm --prefix dashboard ci && npm --prefix dashboard run build
+uv run openshorts serve
+```
 
-## Technical Pipeline
+To choose moments by meaning, OpenShorts asks a small language model in [Ollama](https://ollama.com):
 
-### Clip Generator
-1. **Ingest** — YouTube download (yt-dlp) or local upload
-2. **Transcribe** — faster-whisper with word-level timestamps
-3. **Detect** — PySceneDetect for scene boundaries
-4. **Analyze** — the local Ollama model identifies 3-15 viral moments (15-60s each)
-5. **Extract** — FFmpeg precise clip cutting
-6. **Reframe** — AI vertical cropping with subject tracking
-7. **Effects** — Subtitles, hooks, AI video effects
-8. **Publish** — S3 backup + Upload-Post social distribution
+```bash
+ollama pull qwen3.5:4b
+```
 
-### AI Shorts
-1. **Analyze** — Website scraping + Gemini web research (or manual description)
-2. **Script** — Gemini generates viral scripts with segments
-3. **Actor** — Flux 2 Pro portrait generation (or gallery/upload)
-4. **Voice** — ElevenLabs TTS voiceover
-5. **Video** — Hailuo 2.3 Fast img2video + VEED Lipsync (Low Cost) or Kling Avatar v2 (Premium)
-6. **B-roll** — Flux 2 Pro image generation + Ken Burns effect
-7. **Composite** — FFmpeg assembly with ASS subtitles and hook overlays
-8. **Gallery** — Upload to public S3 with metadata for SEO pages
-9. **Publish** — Upload-Post to TikTok, Instagram, YouTube
+Without Ollama it still works and picks moments by rules: questions, strong openings, finished sentences. `uv run openshorts doctor` tells you what it found.
 
----
+<details>
+<summary>NVIDIA GPU, or Ollama in a container</summary>
 
-## Tech Stack
+An NVIDIA GPU makes transcription much faster and allows a better Whisper model:
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | Python 3.11, FastAPI, google-genai, faster-whisper, ultralytics (YOLOv8), mediapipe, opencv-python, yt-dlp, FFmpeg, httpx |
-| Frontend | React 18, Vite 4, Tailwind CSS 3.4 |
-| AI APIs | Ollama (local: clip analysis, titles, effects), Google Gemini (AI Shorts script, thumbnail), fal.ai (Flux, Hailuo, VEED, Kling), ElevenLabs |
-| Infrastructure | Docker + Docker Compose, AWS S3 |
-| Publishing | Upload-Post API (TikTok, Instagram, YouTube) |
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build   # Docker
+uv run --extra gpu openshorts serve                                         # without Docker
+```
 
----
+The container looks for Ollama on your computer. On Linux, Ollama must listen on more than localhost for that (`OLLAMA_HOST=0.0.0.0`). Or run Ollama in a container too:
 
-## Environment Variables
+```bash
+echo OPENSHORTS_OLLAMA_URL=http://ollama:11434 >> .env
+docker compose --profile ollama up --build
+```
 
-**Server-side (.env):**
-| Variable | Description |
-|----------|------------|
-| `AWS_ACCESS_KEY_ID` | AWS access key for S3 |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret key |
-| `AWS_REGION` | AWS region (default: us-east-1) |
-| `AWS_S3_BUCKET` | Private bucket for clip backup |
-| `AWS_S3_PUBLIC_BUCKET` | Public bucket for gallery/avatars |
-| `MAX_CONCURRENT_JOBS` | Concurrent processing limit (default: 5) |
-| `OLLAMA_HOST` | Ollama endpoint (default: `http://localhost:11434`; Docker: `http://host.docker.internal:11434`) |
-| `OLLAMA_MODEL` | Local text/JSON model for clip analysis and titles (default: `qwen3.5:4b`) |
-| `OLLAMA_VISION_MODEL` | Local vision model for the effects (default: `minicpm-v`) |
+</details>
 
-**Client-side (encrypted in localStorage):**
-| Key | Description |
-|-----|------------|
-| `GEMINI_API_KEY` | Google Gemini — required for the AI Shorts script and thumbnails |
-| `FAL_KEY` | fal.ai — required for AI Shorts |
-| `ELEVENLABS_API_KEY` | ElevenLabs — required for voiceover/dubbing |
-| `UPLOAD_POST_API_KEY` | Upload-Post — optional, for social posting |
+## What it does
 
----
+![The editor: clips on the left, the vertical preview in the middle, the transcript on the right.](docs/editor.webp)
 
-## Security & Performance
+- **Finds moments.** A local model reads the whole transcript and picks passages that start on a strong line, finish the thought and make sense alone. You see its marks for each.
+- **Follows the speaker.** A speaker detection network matches lips to sound, so the frame goes to the person talking and not to the biggest face. Two people in conversation can share a split screen. Calls are cut along their tiles.
+- **Edits like text.** Select words to trim the clip, cut a passage or correct a caption. Long pauses go by themselves.
+- **Captions as you see them.** Five styles, shown live over the video. The file is 1080 × 1920, encoded once from the original, with loudness set for social apps.
+- **Dubs.** Translates a clip into one of 30 languages with a new voice, timed sentence by sentence, with new captions.
+- **Publishes, if you want.** With an [Upload-Post](https://upload-post.com) key it posts to TikTok, Instagram and YouTube. Without one, download the clip and copy the text.
 
-- **Non-Root Execution**: Containers run as dedicated `appuser`
-- **Concurrency Control**: Semaphore-based job queue (`MAX_CONCURRENT_JOBS`)
-- **Auto-Cleanup**: Automatic purging of old jobs (1h retention)
-- **Encrypted Keys**: API keys encrypted client-side, never stored server-side
-- **Upload Validation**: Image uploads validated for format and minimum size
-- **File Limits**: 2GB upload limit protection
+| Marker | Beat | Clean | Serif | Plate |
+|---|---|---|---|---|
+| ![](docs/style-marker.webp) | ![](docs/style-beat.webp) | ![](docs/style-clean.webp) | ![](docs/style-serif.webp) | ![](docs/style-plate.webp) |
 
----
+## From the terminal
 
-## Social Media Setup (Upload-Post)
+```bash
+uv run openshorts clip talk.mp4                               # clips in ./clips
+uv run openshorts clip talk.mp4 -n 3 --topic "bridges" --style beat
+uv run openshorts clip https://example.com/talk.mp4 --list    # only show the moments
+uv run openshorts clip talk.mp4 --dub es --json
+```
 
-1. **Register**: [app.upload-post.com/login](https://app.upload-post.com/login)
-2. **Create Profile**: Go to [Manage Users](https://app.upload-post.com/manage-users)
-3. **Connect Accounts**: Link TikTok, Instagram, and/or YouTube
-4. **Get API Key**: Navigate to [API Keys](https://app.upload-post.com/api-keys)
-5. **Use in OpenShorts**: Paste the key in Settings
+Each clip comes with a `.srt` file, and `clips.json` has the titles, descriptions and times. `uv run openshorts clip --help` lists every option. The web app's API is documented at `/api/docs` while it runs.
 
----
+How long it takes depends on the machine. A [55-minute NASA podcast](https://www.nasa.gov/podcasts/houston-we-have-a-podcast/) became 12 clips in 20 minutes: 2 to transcribe, 4 to choose, 14 to render. That was one run on an NVIDIA A10 and 30 processor cores that were busy with other work. Without a GPU, transcription takes much longer.
 
-## Contributions
+## What leaves your computer
 
-Contributions are welcome! Whether it's adding new AI models, improving the lip-sync pipeline, or building new features — feel free to open a PR.
+Making clips sends nothing anywhere. These are all the exceptions:
 
-## License
+| When you | Goes to |
+|---|---|
+| Run it the first time | Hugging Face, to download the Whisper model (0.5 GB, or 1.6 GB with a GPU) |
+| Paste a link | The site you linked |
+| Dub a clip | Microsoft, which gets the translated text and returns the voice. The translation itself is local |
+| Publish | Upload-Post, which gets the clip and its text |
+| Use AI Shorts or make a YouTube thumbnail | Google Gemini, fal.ai and ElevenLabs, with your keys |
+| Set an S3 bucket in `.env` | Your bucket |
 
-MIT License. OpenShorts is yours to use, modify, and scale.
+The server only answers on your own computer. It has no login, so do not open it to a network you do not trust. To reach it from another machine, put a proxy with a password in front and add its name to `OPENSHORTS_ALLOWED_HOSTS`. [`.env.example`](.env.example) lists all settings.
+
+## Two extra tools
+
+**AI Shorts** writes and renders a product video with an AI-generated presenter. It uses paid services and shows the estimated price first. **YouTube Studio** suggests titles from what is said, writes a description with chapters, and makes thumbnails with Gemini. Titles and descriptions use the local model.
+
+Clips never need either one.
+
+## Limits
+
+- Moments are picked from the words. A great silent goal or a dance will be missed.
+- The model is small. Its marks help to sort, they do not predict views. Read a clip's title before you post it.
+- Faces turned fully away or very small in the frame cannot be followed. Set the framing to Whole or Split for those clips.
+- Captions cover Latin, Greek and Cyrillic letters. Other scripts use a font from your system if it has one.
+- Only clip videos you have the right to use.
+
+## Develop
+
+```bash
+uv run openshorts serve --no-browser      # API on 5175
+npm --prefix dashboard run dev            # web app on 5173, with reload
+uv run ruff check . && uv run pytest
+```
+
+[CLAUDE.md](CLAUDE.md) explains how the code fits together. If you used version 2, the [changelog](CHANGELOG.md) says what moved, and which credentials to replace.
+
+## Credits
+
+OpenShorts is a fork of [mutonby/openshorts](https://github.com/mutonby/openshorts), which grew out of [Autocrop-vertical](https://github.com/kamilstanuch/Autocrop-vertical). It stands on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [LR-ASD](https://github.com/Junhua-Liao/LR-ASD), [YuNet](https://github.com/opencv/opencv_zoo), [Ollama](https://ollama.com), [edge-tts](https://github.com/rany2/edge-tts), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org). [THIRD_PARTY.md](THIRD_PARTY.md) has the licenses.
+
+MIT, see [LICENSE](LICENSE).
