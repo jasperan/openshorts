@@ -103,7 +103,7 @@ The server only answers on your own computer. It has no login, so do not open it
 
 **AI Shorts** writes and renders a product video with an AI-generated presenter. It uses paid services and shows the estimated price first. **YouTube Studio** suggests titles from what is said, writes a description with chapters, and makes thumbnails with Gemini. Titles and descriptions use the local model.
 
-Clips never need either one.
+Clips never need either one. Docker includes what they need; without it, start with `uv run --extra cloud openshorts serve`.
 
 ## Limits
 
