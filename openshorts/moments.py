@@ -6,7 +6,7 @@ first word of a sentence and ends at the last word of one. The whole transcript 
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from . import llm
@@ -49,20 +49,21 @@ def find(
     spoken = lines[-1].end - lines[0].start
     if spoken <= max_length and spoken < min_length * 2:
         picks = [Moment(lines[0].start, lines[-1].end, 100, "The recording is already short enough to be one clip.")]
-        return _write(picks, transcript, use_llm, notify)
+        return write(picks, transcript, use_llm, notify)
 
     if use_llm:
         try:
             llm.require()
-            candidates = _ask_model(lines, min_length, max_length, topic, progress)
-            picks = _best(candidates, count)
+            picks = _best(_ask_model(lines, min_length, max_length, topic, progress), count, _about(transcript, topic))
             if picks:
-                return _write(picks, transcript, True, notify)
+                return write(picks, transcript, True, notify)
+            if topic:
+                return []
             notify("The model found nothing usable. Picking moments by rules instead.")
         except llm.LLMUnavailable as error:
             notify(f"{error}. Picking moments by rules instead.")
     picks = _best(_by_rules(lines, min_length, max_length, topic), count)
-    return _write(picks, transcript, False, notify)
+    return write(picks, transcript, False, notify)
 
 
 # --- With the model ---------------------------------------------------------------------------------------------------
@@ -140,14 +141,17 @@ def _ask_model(
                 continue
             a, b = span_ids
             marks = {name: max(1, min(10, item[name])) for name in CRITERIA}
+            marks["payoff"] = max(1, min(10, round(marks["payoff"] + ending(lines, a, b))))
             score = round(10 * (0.45 * marks["hook"] + 0.3 * marks["payoff"] + 0.25 * marks["standalone"]))
+            if HOUSEKEEPING.search(lines[a].text):
+                score -= 20
             found.append(Moment(lines[a].start, lines[b].end, score, item["reason"].strip(), marks, picked_by="model"))
         progress((done + 1) / len(windows))
     return found
 
 
 def _fit(lines: list[Sentence], a: int, b: int, min_length: float, max_length: float) -> tuple[int, int] | None:
-    """Move the ends to whole sentences until the length is allowed. Keep the opening: it was chosen for the hook."""
+    """Move the end to where the thought is finished, within the allowed length. The opening was chosen for the hook."""
     if not 0 <= a <= b < len(lines):
         return None
     while b > a and lines[b].end - lines[a].start > max_length:
@@ -160,14 +164,44 @@ def _fit(lines: list[Sentence], a: int, b: int, min_length: float, max_length: f
         if lines[b].end - lines[a - 1].start > max_length:
             break
         a -= 1
-    if not _finished(lines[b]):  # a pause or the length limit cut the thought: end on a full stop if one is near
-        earlier = next((i for i in range(b, a - 1, -1) if _finished(lines[i])), None)
-        if earlier is not None and lines[earlier].end - lines[a].start >= min_length:
-            b = earlier
-        elif b + 1 < len(lines) and _finished(lines[b + 1]) and lines[b + 1].end - lines[a].start <= max_length:
-            b += 1
-    length = lines[b].end - lines[a].start
-    return (a, b) if min_length * 0.8 <= length <= max_length * 1.05 else None
+    limit = max_length * 1.02
+    ends = [
+        i for i in range(a, len(lines))
+        if min_length * 0.8 <= lines[i].end - lines[a].start <= limit and lines[i].start < lines[b].end + 25
+    ]  # fmt: skip
+    if not ends:
+        return None
+    return a, max(ends, key=lambda i: ending(lines, a, i) - 0.15 * abs(lines[i].end - lines[b].end))
+
+
+def ending(lines: list[Sentence], first: int, last: int) -> float:
+    """How well a clip that opens on line `first` can stop after line `last`: above zero is a good place.
+
+    The model reads well but stops early: right before "So I applied, and got the job". What the next line starts with
+    gives that away. A clip may stop where somebody nods or asks something new, not where the answer is about to come.
+    """
+    line = lines[last]
+    mark = 0.0 if _finished(line) else -3.0
+    if line.text.endswith("?"):
+        mark -= 6
+    if len(line.text.split()) <= 3:
+        mark -= 1.5  # "Yeah." says nothing: stop before it
+    after = last + 1
+    if after == len(lines):
+        return mark + 2
+    mark += min(1.5, max(0.0, lines[after].start - line.end - 0.3) * 1.5)
+    nodded = False
+    while after + 1 < len(lines) and NOD.match(lines[after].text) and len(lines[after].text.split()) <= 3:
+        nodded, after = True, after + 1
+    following = lines[after].text
+    asked = any(s.text.endswith("?") and line.end - s.end < 20 for s in lines[first : last + 1])
+    if asked and (nodded or NOD.match(following)) and not following.endswith("?"):
+        return mark - 4  # the answer is only starting
+    if TURNS.match(following):
+        return mark - 3
+    if CARRIES_ON.match(following):
+        return mark - 1.5
+    return mark + 2 if nodded or following.endswith("?") or NOD.match(following) else mark
 
 
 def _finished(line: Sentence) -> bool:
@@ -189,17 +223,19 @@ COPY_PROMPT = """This is everything said in a short video:
 
 "{text}"
 
-Write in {language}, the language of the video. Use only what is said in it. Never invent a name, a number or a claim.
+Write in {language}, the language of the video. Use only what is said in it. Never invent a name, a number or a claim. \
+You cannot see who speaks: do not name the speaker and do not call them an astronaut, a pilot, a doctor or anything else \
+the text does not say. Write about the subject instead.
 - title: under 60 characters, specific, no clickbait, no emoji.
 - hook: 3 to 8 words shown on screen in the first seconds, so a viewer wants the answer. Say the most surprising \
 thing in the video or ask what it answers, in correct grammar. Do not repeat the first words spoken, which are \
 "{opening}". Examples of the tone: "Astronomers shared data 400 years ago", "Why he turned the job down twice".
 - description: one or two plain sentences for the post.
-- hashtags: 3 to 5, specific to the subject.
+- hashtags: 3 to 5, made only of words that are said in the video.
 """
 
 
-def _write(picks: list[Moment], transcript: Transcript, use_llm: bool, notify: Callable[[str], None]) -> list[Moment]:
+def write(picks: list[Moment], transcript: Transcript, use_llm: bool, notify: Callable[[str], None]) -> list[Moment]:
     for pick in picks:
         words = _skip_run_up(transcript.between(pick.start, pick.end))
         pick.start = words[0].start
@@ -222,8 +258,8 @@ def _write(picks: list[Moment], transcript: Transcript, use_llm: bool, notify: C
                 use_llm = False
         # Without a model, quote the video instead of inventing copy for it. No hook: the first words are the hook.
         opening = sentences(words)[0].text if words else ""
-        pick.title = _shorten(opening, 60)
-        pick.description = _shorten(text, 200)
+        pick.title = shorten(opening, 60)
+        pick.description = shorten(text, 200)
     return picks
 
 
@@ -241,16 +277,16 @@ def _spoken_tags(tags: list[str], text: str) -> list[str]:
     kept = []
     for tag in (re.sub(r"[^\w]", "", tag) for tag in tags):
         parts = [p.lower() for p in re.findall(r"[A-Z]?[^\W\dA-Z_]+|[A-Z]+", tag)]
-        if any(p in said for p in parts if len(p) > 3 or not p.isascii()) or (tag and tag.lower() in said):
+        if parts and (all(p in said for p in parts) or tag.lower() in said):
             kept.append(tag)
     return list(dict.fromkeys(kept))[:5]
 
 
 def _tidy(text: str, limit: int) -> str:
-    return _shorten(re.sub(r"\s+", " ", text).strip().strip("\"'“”").rstrip("."), limit)
+    return shorten(re.sub(r"\s+", " ", text).strip().strip("\"'“”").rstrip("."), limit)
 
 
-def _shorten(text: str, limit: int) -> str:
+def shorten(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
@@ -262,6 +298,22 @@ def _clock(seconds: float) -> str:
 
 # --- With rules -------------------------------------------------------------------------------------------------------
 
+# How the next line starts, in the languages people clip most.
+NOD = re.compile(
+    r"^(yeah|yes|yep|yup|right|okay|ok|sure|absolutely|exactly|cool|very cool|wow|awesome|great|mm-?hmm|uh-?huh|well|oh"
+    r"|sí|claro|vale|exacto|bueno|oui|ouais|d'accord|bien sûr|ja|genau|okay|sì|certo|esatto|sim|exato)\b",
+    re.I,
+)
+TURNS = re.compile(
+    r"^(so|but|because|then|instead|which|or|that's (why|when|how)|entonces|pero|porque|así que|sino|donc|mais|parce que"
+    r"|alors|aber|weil|denn|dann|quindi|ma|perché|allora|então|mas|porque|por isso)\b",
+    re.I,
+)
+CARRIES_ON = re.compile(
+    r"^(and|also|they|these|those|this|that|it|he|she|y|también|esto|eso|et|aussi|cela|ça|ils?|elles?|und|auch|das|es|sie"
+    r"|er|e|anche|questo|também|isso|ele|ela)\b",
+    re.I,
+)
 RUN_UP = {"and", "so", "but", "well", "okay", "ok", "yeah", "um", "uh", "y", "pero", "bueno", "entonces", "eh"}
 DANGLING = re.compile(
     r"^(and|but|so|or|because|which|that|this|these|those|it|he|she|they|then|also|well|yeah|yes|no|right|okay|ok|um|uh"
@@ -270,7 +322,7 @@ DANGLING = re.compile(
 )
 HOUSEKEEPING = re.compile(
     r"\b(subscribe|sponsor|welcome (back )?to|thank(s| you) (so much )?for|next episode|this episode|my guest"
-    r"|joining (me|us)|see you next|link in|sign up|before we (start|begin))\b",
+    r"|joining (me|us)|see you next|link in|sign up|want(ed)? to talk (mainly )?about|dive into|(get|jump) into|before we (start|begin))\b",
     re.I,
 )
 STRONG = re.compile(
@@ -295,14 +347,12 @@ def _by_rules(lines: list[Sentence], min_length: float, max_length: float, topic
                 break
             if length < min_length:
                 continue
-            pause = lines[b + 1].start - lines[b].end if b + 1 < len(lines) else 2.0
-            finished = _finished(lines[b])
-            ending = 3 + 3 * finished + min(3, pause * 2) - abs(length - ideal) / ideal * 2
-            if best is None or ending > best[0]:
-                best = (ending, b)
+            payoff = 6 + ending(lines, a, b) - abs(length - ideal) / ideal * 2
+            if best is None or payoff > best[0]:
+                best = (payoff, b)
         if best is None:
             continue
-        ending, b = best
+        payoff, b = best
         passage = lines[a : b + 1]
         text = " ".join(s.text for s in passage)
         if wanted and not wanted & set(re.findall(r"\w{3,}", text.lower())):
@@ -314,9 +364,9 @@ def _by_rules(lines: list[Sentence], min_length: float, max_length: float, topic
         standalone = 3 + 5 * spoken - 2 * bool(HOUSEKEEPING.search(text)) - 2 * bool(DANGLING.match(opening.text))
         marks = {
             name: max(1, min(10, round(value)))
-            for name, value in zip(CRITERIA, (hook, ending, standalone), strict=True)
+            for name, value in zip(CRITERIA, (hook, payoff, standalone), strict=True)
         }
-        score = round(10 * (0.45 * hook + 0.3 * ending + 0.25 * standalone))
+        score = round(10 * (0.45 * hook + 0.3 * payoff + 0.25 * standalone))
         found.append(Moment(opening.start, lines[b].end, max(1, min(100, score)), _explain(opening.text, marks), marks))
     return found
 
@@ -333,7 +383,26 @@ def _explain(opening: str, marks: dict[str, int]) -> str:
     return f"{start} and {end}. Chosen by rules, not by a model."
 
 
-def _best(candidates: list[Moment], count: int) -> list[Moment]:
+def _about(transcript: Transcript, topic: str) -> Callable[[Moment], bool]:
+    """A check that a moment is about the topic. Asked once per clip: in the first request the model lets others slip."""
+    if not topic:
+        return lambda _: True
+    schema = {"type": "object", "properties": {"about": {"type": "string"}, "match": {"type": "boolean"}}}
+    schema["required"] = ["about", "match"]
+
+    def check(moment: Moment) -> bool:
+        text = join(transcript.between(moment.start, moment.end))
+        prompt = (
+            f'"{text}"\n\nIn `about`, say in a few words what this passage is about. Then `match`: is it about {topic}?'
+        )
+        return llm.ask(prompt, schema, max_tokens=200)["match"]
+
+    return check
+
+
+def _best(
+    candidates: Iterable[Moment], count: int, accept: Callable[[Moment], bool] = lambda _: True
+) -> list[Moment]:  # fmt: skip
     """Highest scores first, without two clips that share more than a fifth of the shorter one."""
     chosen: list[Moment] = []
     for moment in sorted(candidates, key=lambda m: -m.score):
@@ -345,7 +414,7 @@ def _best(candidates: list[Moment], count: int) -> list[Moment]:
             ),
             default=0,
         )
-        if overlap <= 0.2:
+        if overlap <= 0.2 and accept(moment):
             chosen.append(moment)
         if len(chosen) == count:
             break

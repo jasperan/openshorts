@@ -54,7 +54,8 @@ def test_clips_start_and_end_on_sentences(monkeypatch, talk):
     answers(monkeypatch, pick(1, 3))
     found = moments.find(talk, 60, min_length=5, max_length=30)
     lines = sentences(talk.words)
-    assert (found[0].start, found[0].end) == (lines[1].start, lines[3].end)
+    assert found[0].start == lines[1].start
+    assert found[0].end in {line.end for line in lines[3:]}
     assert found[0].picked_by == "model"
     assert found[0].hashtags == ["bridges"]
 
@@ -139,3 +140,55 @@ def test_a_very_short_recording_is_one_clip():
     transcript = Transcript("en", speech("Only one short thing is said here."))
     [moment] = moments.find(transcript, 5, use_llm=False)
     assert moment.end - moment.start < 15
+
+
+def dialogue(*lines):
+    return sentences(speech(" ".join(lines), pace=0.35))
+
+
+def test_an_answer_that_goes_on_is_not_cut_off():
+    lines = dialogue(
+        "I did that job for thirteen years as a contractor in the control room.",
+        "Then they opened up the selection to people like me for the first time.",
+        "So I applied and I was the first one who got the job.",
+        "Very cool.",
+        "What did your family say about it?",
+    )
+    assert moments.ending(lines, 0, 2) > 0 > moments.ending(lines, 0, 1)
+
+
+def test_a_question_is_not_an_ending_and_neither_is_the_first_word_of_the_answer():
+    lines = dialogue(
+        "Rules help you decide.",
+        "But how do you decide when the numbers make no sense?",
+        "It sounds like that is the hard part.",
+        "Yeah.",
+        "When I trained people that was the first thing I looked at.",
+    )
+    assert moments.ending(lines, 0, 1) < -4
+    assert moments.ending(lines, 0, 2) < -2
+
+
+def test_the_end_moves_to_where_the_story_finishes(monkeypatch):
+    text = [
+        "Why does a bridge fall down in a light wind on a quiet day?",
+        "The wind pushed at the same rhythm as the bridge itself was swinging.",
+        "So every push made the swing a little bigger than the one before.",
+        "And in the end it tore itself apart in front of a camera.",
+        "Wow.",
+        "What do engineers do now?",
+    ]
+    answers(monkeypatch, pick(0, 1))
+    (moment,) = moments.find(
+        Transcript("en", speech(" ".join(text), pace=0.35)), 60, count=1, min_length=5, max_length=30
+    )
+    assert moment.end == pytest.approx(dialogue(*text)[3].end)
+
+
+def test_topic_drops_what_the_model_says_is_something_else(monkeypatch, talk):
+    answers(monkeypatch, pick(1, 3))
+    ask = llm.ask
+    for match, count in ((False, 0), (True, 1)):
+        reply = {"about": "bridges", "match": match}
+        monkeypatch.setattr(llm, "ask", lambda p, s, r=reply, **k: r if "match" in s["properties"] else ask(p, s, **k))
+        assert len(moments.find(talk, 60, min_length=5, max_length=20, topic="football")) == count
