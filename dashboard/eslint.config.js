@@ -18,7 +18,7 @@ export default defineConfig([
       'react-refresh': reactRefresh,
     },
     languageOptions: {
-      ecmaVersion: 2020,
+      ecmaVersion: 'latest',
       globals: globals.browser,
       parserOptions: {
         ecmaVersion: 'latest',
@@ -34,6 +34,7 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
     },
   },
+  { files: ['*.config.js'], languageOptions: { globals: globals.node } },
   {
     files: ['src/main.jsx'],
     rules: {

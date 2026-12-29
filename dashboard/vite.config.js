@@ -1,32 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// https://vitejs.dev/config/
+const api = process.env.OPENSHORTS_API || 'http://127.0.0.1:5175'
+const paths = ['/api', '/media', '/fonts', '/thumbnails', '/videos', '/gallery', '/video']
+
 export default defineConfig({
   plugins: [react()],
-  server: {
-    allowedHosts: true,
-    proxy: {
-      '/api': {
-        target: 'http://backend:8000',
-        changeOrigin: true,
-      },
-      '/videos': {
-        target: 'http://backend:8000',
-        changeOrigin: true,
-      },
-      '/thumbnails': {
-        target: 'http://backend:8000',
-        changeOrigin: true,
-      },
-      '/gallery': {
-        target: 'http://backend:8000',
-        changeOrigin: true,
-      },
-      '/video': {
-        target: 'http://backend:8000',
-        changeOrigin: true,
-      }
-    }
-  }
+  // The build goes into the Python package, which serves it.
+  build: { outDir: '../openshorts/web', emptyOutDir: true },
+  server: { port: 5173, proxy: Object.fromEntries(paths.map((path) => [path, api])) },
 })
