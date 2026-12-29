@@ -14,6 +14,7 @@ from . import __version__, captions, doctor, ingest, media, moments, reframe
 from .config import PACKAGE_DIR
 from .dub import TARGETS, VOICES_GENDER, Dubber
 from .llm import LLMUnavailable
+from .moments import LANGUAGES
 from .pipeline import Options, edit_for, make_clip
 from .transcript import transcribe
 
@@ -48,11 +49,14 @@ def _clip_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-o", "--output", type=Path, default=Path("clips"), help="folder for the clips (default: ./clips)"
     )
-    parser.add_argument("-n", "--count", type=int, default=0, help="how many clips (default: depends on the length)")
-    parser.add_argument("--min", type=float, default=15, metavar="SECONDS", help="shortest clip (default: 15)")
-    parser.add_argument("--max", type=float, default=60, metavar="SECONDS", help="longest clip (default: 60)")
+    parser.add_argument("-n", "--count", type=_count, default=0, help="how many clips (default: depends on the length)")
+    parser.add_argument("--min", type=_seconds, default=15, metavar="SECONDS", help="shortest clip (default: 15)")
+    parser.add_argument("--max", type=_seconds, default=60, metavar="SECONDS", help="longest clip (default: 60)")
     parser.add_argument("--topic", default="", help="only pick moments about this")
-    parser.add_argument("--language", default="", help="spoken language, such as en or es (default: detect)")
+    parser.add_argument(
+        "--language", choices=sorted(LANGUAGES), metavar="LANGUAGE", default="",
+        help="spoken language, such as en or es (default: detect)",
+    )  # fmt: skip
     parser.add_argument("--layout", choices=reframe.LAYOUTS, default="auto", help="default: auto")
     parser.add_argument(
         "--style", choices=captions.STYLE_NAMES, default="marker", help="caption style (default: marker)"
@@ -68,13 +72,29 @@ def _clip_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="print the result as JSON on standard output")
 
 
+def _seconds(text: str) -> float:
+    value = float(text)
+    if not 1 <= value <= 600:
+        raise argparse.ArgumentTypeError("use a number of seconds from 1 to 600")
+    return value
+
+
+def _count(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= 30:
+        raise argparse.ArgumentTypeError("use a number from 1 to 30")
+    return value
+
+
 def _clip(args: argparse.Namespace) -> int:
     if args.min >= args.max:
         raise media.MediaError("--min must be smaller than --max")
+    if args.output.exists() and not args.output.is_dir():
+        raise media.MediaError(f"{args.output} is a file. Choose a folder with -o")
     media.require_ffmpeg()
     began = time.monotonic()
     options = Options(
-        max(0, args.count), args.min, args.max, args.topic, args.language, args.layout, args.style,
+        args.count, args.min, args.max, args.topic, args.language, args.layout, args.style,
         not args.no_hook, args.keep_pauses, not args.no_llm,
     )  # fmt: skip
     with tempfile.TemporaryDirectory(prefix="openshorts_") as scratch:
@@ -105,7 +125,7 @@ def _clip(args: argparse.Namespace) -> int:
         for number, moment in enumerate(found, 1):
             result = asdict(moment)
             _say(f"\n{number}. {moment.title}")
-            _say(f"   {_clock(moment.start)} to {_clock(moment.end)}, score {moment.score}. {moment.reason}")
+            _say(f"   {_clock(moment.start)} to {_clock(moment.end)}. {moment.reason}")
             if not args.list:
                 name = f"{number:02d}-{_slug(moment.title or title)}"
                 dubber = Dubber(args.dub, args.voice) if args.dub else None
