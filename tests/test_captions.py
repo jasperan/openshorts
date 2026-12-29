@@ -60,3 +60,24 @@ def test_srt_has_valid_times_and_text():
     text = captions.srt([Word(" Hi", 59.9995, 60.2), Word(" there.", 60.2, 61)])
     assert text.startswith("1\n00:01:00,000 --> 00:01:0")
     assert "Hi there." in text
+
+
+@pytest.mark.parametrize(
+    "language, text", [("ru", "Почему мосты поют"), ("el", "Γιατί οι γέφυρες"), ("vi", "Tại sao cầu")]
+)
+@pytest.mark.parametrize("style", captions.STYLES.values(), ids=captions.STYLES)
+def test_bundled_fonts_have_the_letters(style, language, text):
+    font = captions._font(style.font, style.weight, 60, language)
+    missing = bytes(font.getmask("\uffff"))
+    assert all(bytes(font.getmask(letter)) != missing for letter in text if letter != " ")
+
+
+def test_right_to_left_captions_start_on_the_right():
+    # The spoken word sits in a coloured box, so its place shows in the red channel.
+    def center(language):
+        red = np.asarray(
+            captions.draw_page([" אחת", " שתיים", " שלוש"], 0, captions.STYLES["marker"], language)
+        ).astype(int)
+        return np.nonzero((red[..., 0] - red[..., 1] > 120).any(axis=0))[0].mean()
+
+    assert center("he") > captions.WIDTH / 2 > center("en")

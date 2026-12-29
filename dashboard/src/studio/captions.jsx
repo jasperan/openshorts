@@ -7,12 +7,18 @@ const FAMILY = {
   'JetBrainsMono.ttf': 'JetBrains Mono',
 }
 
+const RIGHT_TO_LEFT = ['ar', 'fa', 'he', 'ur', 'yi']
+const UNSPACED = ['ja', 'zh', 'yue', 'th', 'lo', 'km', 'my']
+
 const u = (pixels) => `calc(${pixels} * var(--u))`
 
 /** One caption drawn with the measurements the renderer uses. `--u` is the size of one output pixel (1080 wide). */
-export function CaptionLine({ words, spoken, style }) {
+export function CaptionLine({ words, spoken, style, language }) {
+  const space = UNSPACED.includes(language) ? '' : ' '
   return (
     <span
+      lang={language}
+      dir={RIGHT_TO_LEFT.includes(language) ? 'rtl' : undefined}
       style={{
         fontFamily: `"${FAMILY[style.font]}"`,
         fontWeight: style.weight,
@@ -29,15 +35,15 @@ export function CaptionLine({ words, spoken, style }) {
     >
       {style.plate && (
         <span style={{ background: style.plate, borderRadius: u(14), padding: `${u(5)} ${u(22)}`, margin: `0 ${u(-22)}`, boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' }}>
-          {words.slice(0, spoken + 1).join(' ')}
+          {words.slice(0, spoken + 1).join(space)}
         </span>
       )}
-      {style.plate && <span style={{ visibility: 'hidden' }}> {words.slice(spoken + 1).join(' ')}</span>}
+      {style.plate && <span style={{ visibility: 'hidden' }}>{space}{words.slice(spoken + 1).join(space)}</span>}
       {!style.plate && words.map((word, i) => {
         const active = i === spoken
         return (
           <span key={i}>
-            {i > 0 && ' '}
+            {i > 0 && space}
             <span
               style={{
                 display: 'inline-block',

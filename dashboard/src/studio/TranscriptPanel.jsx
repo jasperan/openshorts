@@ -84,11 +84,11 @@ export default function TranscriptPanel({ transcript, clip, time, onSeek, onChan
           return (
             <p key={begin} ref={mark ? first : undefined} className="grid grid-cols-[42px_1fr] items-start mb-1.5">
               <button onClick={() => onSeek(words[begin][1])} tabIndex={-1} className="timecode text-left pt-[5px] !text-ink3 hover:!text-ink">{clock(words[begin][1])}</button>
-              <span>
+              <span dir="auto">
                 {words.slice(begin, end).map(([text, start, stop], k) => {
                   const i = begin + k
                   const chosen = i >= from && i <= to
-                  const now = time !== null && time >= start && time < stop + 0.05 && inside(i)
+                  const now = time !== null && time >= start && time < Math.min(stop + 0.05, words[i + 1]?.[1] ?? Infinity) && inside(i)
                   return (
                     <span
                       key={i} data-i={i} tabIndex={0} role="button"

@@ -115,7 +115,7 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
             )}
             {page && style?.font && (
               <div className="absolute inset-x-0 text-center -translate-y-1/2" style={{ top: split ? '50%' : '70%' }}>
-                <CaptionLine words={page[2].map(([text]) => text)} spoken={spoken} style={style} />
+                <CaptionLine words={page[2].map(([text]) => text)} spoken={spoken} style={style} language={data.language} />
               </div>
             )}
           </div>

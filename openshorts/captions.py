@@ -103,7 +103,7 @@ def _split(phrase: list[Word], style: Style) -> list[list[Word]]:
 
 @functools.lru_cache(maxsize=64)
 def _font(name: str, weight: int, size: int, text_language: str = "en") -> ImageFont.FreeTypeFont:
-    path = FONTS_DIR / name
+    path = FONTS_DIR / ("InterTight.ttf" if text_language in MISSING.get(name, ()) else name)
     if fallback := _system_font(text_language):
         return ImageFont.truetype(str(fallback), size)
     font = ImageFont.truetype(str(path), size)
@@ -118,7 +118,13 @@ def _font(name: str, weight: int, size: int, text_language: str = "en") -> Image
 BUNDLED_SCRIPTS = {
     "bg", "ca", "cs", "da", "de", "en", "es", "et", "eu", "fi", "fr", "gl", "hr", "hu", "id", "is", "it", "la", "lt",
     "lv", "ms", "nl", "nn", "no", "pl", "pt", "ro", "ru", "sk", "sl", "sq", "sv", "sw", "tl", "tr", "uk",
+    "be", "el", "mk", "sr", "vi",
 }  # fmt: skip
+RIGHT_TO_LEFT = {"ar", "fa", "he", "ur", "yi"}
+UNSPACED = {"ja", "zh", "yue", "th", "lo", "km", "my"}
+CYRILLIC = {"be", "bg", "mk", "ru", "sr", "uk"}
+# What a bundled font lacks. Inter Tight covers all of these and steps in.
+MISSING = {"InstrumentSerif.ttf": CYRILLIC | {"el", "vi"}, "Montserrat.ttf": {"el"}}
 
 
 @functools.cache
@@ -126,9 +132,10 @@ def _system_font(language: str) -> Path | None:
     """A bold system font for scripts the bundled fonts do not cover."""
     if language in BUNDLED_SCRIPTS:
         return None
+    tag = {"zh": "zh-cn", "yue": "zh-hk"}.get(language, language)
     try:
         found = subprocess.run(
-            ["fc-match", "-f", "%{file}", f"sans:bold:lang={language}"], capture_output=True, text=True, timeout=10
+            ["fc-match", "-f", "%{file}", f"sans:bold:lang={tag}"], capture_output=True, text=True, timeout=10
         ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -196,7 +203,7 @@ def draw_page(texts: list[str], spoken: int, style: Style, language: str = "en",
     size = style.size
     while True:
         font = _font(style.font, style.weight, size, language)
-        space = font.getlength(" ") * (1.15 if style.box else 1.0)
+        space = 0.0 if language in UNSPACED else font.getlength(" ") * (1.15 if style.box else 1.0)
         widths = [font.getlength(t) for t in texts]
         lines = _wrap(widths, space, SAFE)
         widest = max(sum(widths[i] for i in line) + space * (len(line) - 1) for line in lines)
@@ -216,16 +223,19 @@ def draw_page(texts: list[str], spoken: int, style: Style, language: str = "en",
     spots = []
     for row, line in enumerate(lines):
         width = sum(widths[i] for i in line) + space * (len(line) - 1)
-        x, baseline = (WIDTH - width) / 2, pad + row * line_height + ascent
+        left, baseline = (WIDTH - width) / 2, pad + row * line_height + ascent
+        offset = 0.0
         if style.plate and line[0] <= spoken:
             shown = [i for i in line if i <= spoken]
             extent = sum(widths[i] for i in shown) + space * (len(shown) - 1)
+            x = left + width - extent if language in RIGHT_TO_LEFT else left
             text_draw.rounded_rectangle(
                 (x - 22, baseline - ascent * 0.98, x + extent + 22, baseline + descent * 1.05), 14, style.plate
             )
         for i in line:
+            x = left + width - offset - widths[i] if language in RIGHT_TO_LEFT else left + offset
             spots.append((i, x, baseline))
-            x += widths[i] + space
+            offset += widths[i] + space
 
     cap = font.getbbox("H", anchor="ls")
     for i, x, baseline in spots:
