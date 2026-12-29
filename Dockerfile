@@ -1,71 +1,34 @@
-# Multi-stage build for smaller final image
-FROM python:3.11-slim AS builder
+# The web app
+FROM node:22-slim AS web
+WORKDIR /src/dashboard
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci
+COPY dashboard ./
+RUN npm run build
+
+FROM python:3.12-slim
+# The Noto fonts draw captions in scripts the bundled fonts do not cover. Node solves YouTube's player challenges.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ffmpeg fontconfig fonts-noto-core fonts-noto-cjk nodejs \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 
 WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_CACHE=1 PATH=/app/.venv/bin:$PATH
+# "--extra cloud --extra gpu" adds the NVIDIA libraries. docker-compose.gpu.yml sets it.
+ARG EXTRAS="--extra cloud"
+COPY pyproject.toml uv.lock README.md LICENSE THIRD_PARTY.md ./
+RUN uv sync --frozen --no-dev --no-install-project $EXTRAS
+COPY openshorts ./openshorts
+COPY --from=web /src/openshorts/web ./openshorts/web
+RUN uv sync --frozen --no-dev --no-editable $EXTRAS
+# The one dependency that must not stay at the locked version: sites change, and old versions stop working.
+RUN uv pip install --upgrade yt-dlp
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy and install Python dependencies
-# Copy and install Python dependencies
-COPY requirements.txt .
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-RUN pip install --upgrade pip
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Final stage
-FROM python:3.11-slim
-
-WORKDIR /app
-
-# Install FFmpeg, OpenCV dependencies, and Node.js (for yt-dlp JS challenges)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    libgl1 \
-    libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender1 \
-    nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy virtual env from builder
-COPY --from=builder /opt/venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-ENV PYTHONUNBUFFERED=1
-
-# Always upgrade yt-dlp to latest (YouTube bot-detection changes frequently)
-RUN pip install --upgrade --no-cache-dir yt-dlp
-
-# Copy application code
-COPY . .
-
-# Create a non-root user (Moved up)
-RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser
-
-# Create directories including Ultralytics cache config and HF cache
-RUN mkdir -p /app/uploads /app/output /tmp/Ultralytics /tmp/hf_cache
-# Fix permissions: /app for code/uploads, /tmp dirs for AI cache
-RUN chown -R appuser:appuser /app /tmp/Ultralytics /tmp/hf_cache
-
-# Set HF cache to writable /tmp dir (survives volume mount over /app)
-ENV HF_HOME=/tmp/hf_cache
-ENV YOLO_CONFIG_DIR=/tmp/Ultralytics
-
-# Switch to non-root user
-USER appuser
-
-# Pre-download YOLO model to /tmp (survives volume mount over /app)
-RUN python -c "from ultralytics import YOLO; YOLO('yolov8n.pt')" && cp /app/yolov8n.pt /tmp/Ultralytics/yolov8n.pt
-
-# Pre-download faster-whisper model so it's cached at build time
-RUN python -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')"
-
-# Expose FastAPI port
-EXPOSE 8000
-
-# Run FastAPI app
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+RUN useradd --create-home --uid 1000 app && mkdir /data && chown app:app /data
+USER app
+ENV OPENSHORTS_HOME=/data HF_HOME=/data/models PYTHONUNBUFFERED=1
+VOLUME /data
+EXPOSE 5175
+HEALTHCHECK --start-period=20s CMD ["python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:5175/api/projects', timeout=4)"]
+CMD ["openshorts", "serve", "--host", "0.0.0.0", "--no-browser"]

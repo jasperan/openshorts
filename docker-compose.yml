@@ -1,30 +1,39 @@
 services:
-  backend:
+  openshorts:
     build: .
-    container_name: openshorts-backend
+    image: openshorts
     ports:
-      - "127.0.0.1:8001:8000"
+      # This machine only. There is no login: read "Security" in the README before changing it.
+      - "127.0.0.1:5175:5175"
+    volumes:
+      - data:/data
+    environment:
+      OLLAMA_HOST: ${OPENSHORTS_OLLAMA_URL:-http://host.docker.internal:11434}
+    env_file:
+      - path: .env
+        required: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    environment:
-      - OLLAMA_HOST=http://host.docker.internal:11434
-      - OLLAMA_MODEL=qwen3.5:4b
-      - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-minicpm-v}
-      - YOLO_CONFIG_DIR=/tmp/Ultralytics
-      - MPLCONFIGDIR=/tmp/matplotlib
-    volumes:
-      - .:/app
-      - /app/__pycache__
     restart: unless-stopped
 
-  frontend:
-    build: ./dashboard
-    container_name: openshorts-frontend
-    ports:
-      - "127.0.0.1:5175:5173"
+  # Ollama in a container, for machines without it: docker compose --profile ollama up
+  # with OPENSHORTS_OLLAMA_URL=http://ollama:11434 in .env
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
     volumes:
-      - ./dashboard:/app
-      - /app/node_modules
+      - ollama:/root/.ollama
     restart: unless-stopped
-    depends_on:
-      - backend
+
+  ollama-model:
+    image: ollama/ollama
+    profiles: [ollama]
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["sh", "-c", "until ollama list; do sleep 1; done; ollama pull $${OLLAMA_MODEL:-qwen3.5:4b}"]
+    restart: "no"
+
+volumes:
+  data:
+  ollama:
