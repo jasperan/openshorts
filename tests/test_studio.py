@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -72,7 +73,8 @@ def test_an_edit_makes_a_new_file_and_drops_the_old_one(fake, tmp_path):
     wait(lambda: s.get(project_id)["clips"][0]["revision"] == 2)
     assert fake[-1].style == "beat"
     assert fake[-1].cuts == [(2, 3)]
-    assert [p.name for p in (tmp_path / project_id / "clips" / clip["id"]).glob("*.mp4")] == ["2.mp4"]
+    folder = tmp_path / project_id / "clips" / clip["id"]
+    wait(lambda: [p.name for p in folder.glob("*.mp4")] == ["2.mp4"])
 
 
 def test_text_for_the_post_does_not_render_again(fake, tmp_path):
@@ -204,3 +206,40 @@ def test_an_edit_is_taken_up_again_after_a_restart(fake, tmp_path):
 
     again = Studio(tmp_path)
     wait(lambda: again.get(project_id)["clips"][0]["revision"] == 2)
+
+
+def test_corrections_made_at_the_same_time_are_all_kept(fake, tmp_path):
+    s, project_id = ready_project(tmp_path)
+    count = len(s.transcript(project_id).words)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: s.fix_words(project_id, {i: f"fixed{i}"}), range(count)))
+    assert [w.text.strip() for w in s.transcript(project_id).words] == [f"fixed{i}" for i in range(count)]
+
+
+def test_stopping_marks_the_clips_that_were_not_made(fake, tmp_path, monkeypatch):
+    def slow(*args, progress, **kwargs):
+        for _ in range(500):
+            progress(0.1)
+            time.sleep(0.01)
+
+    monkeypatch.setattr(studio, "make_clip", slow)
+    s = Studio(tmp_path)
+    project_id = s.create(Options(), title="Talk")
+    (s.folder(project_id) / "source.mp4").write_bytes(b"")
+    s.start(project_id, s.folder(project_id) / "source.mp4")
+    wait(lambda: any(c["state"] == "rendering" for c in s.get(project_id)["clips"]))
+    s.cancel(project_id)
+    assert {c["state"] for c in s.get(project_id)["clips"]} == {"failed"}
+
+
+def test_a_clip_the_user_adds_gets_a_title_and_a_post(fake, tmp_path, monkeypatch):
+    def write(picks, *_):
+        picks[0].title, picks[0].hook, picks[0].description = "Bridges sing", "Why bridges sing", "About wind."
+
+    monkeypatch.setattr(studio.llm, "require", lambda: None)
+    monkeypatch.setattr(studio.moments, "write", write)
+    s, project_id = ready_project(tmp_path)
+    clip_id = s.add_clip(project_id, 0, 4)
+    wait(lambda: s.get(project_id)["clips"][-1]["state"] == "ready")
+    clip = s.get(project_id)["clips"][-1]
+    assert (clip["id"], clip["title"], clip["hook"]) == (clip_id, "Bridges sing", "Why bridges sing")

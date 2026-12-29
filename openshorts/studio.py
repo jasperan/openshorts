@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 
-from . import captions, ingest, media, moments, reframe
+from . import captions, ingest, llm, media, moments, reframe
 from .config import settings
 from .dub import TARGETS, VOICES_GENDER, Dubber
 from .extras import storage
@@ -109,16 +109,20 @@ class Studio:
         words = [Word(*word) for word in data["words"]]
         return {
             "language": data["language"],
-            "hook": data.get("hook", ""),
+            "hook": data["hook"],
             "scenes": data["scenes"],
             "pages": {
                 name: [
                     [
                         round(page.start, 3),
                         round(page.end, 3),
-                        [[captions.display(w.text, style), w.start] for w in page.words],
+                        [[text, w.start] for text, w in zip(texts, page.words, strict=True)],
+                        size,
+                        lines,
                     ]
                     for page in captions.pages(words, style)
+                    for texts in [[captions.display(w.text, style) for w in page.words]]
+                    for size, _, _, lines in [captions.arrange(texts, style, data["language"])]
                 ]
                 for name, style in captions.STYLES.items()
             },
@@ -156,6 +160,9 @@ class Studio:
             if project["state"] not in ("failed", "cancelled"):
                 raise ValueError("This project is not stopped")
             project.update(state="queued", stage="Waiting", progress=0.0, error=None, notes=[])
+            for clip in project["clips"]:
+                if not clip["revision"]:
+                    clip.update(state="queued", error=None)
             self._save(project_id)
         self.start(project_id)
 
@@ -165,6 +172,9 @@ class Studio:
             if project["state"] in ("queued", "working"):
                 self._cancelled.add(project_id)
                 project.update(state="cancelled", stage="Stopped")
+                for clip in project["clips"]:
+                    if not clip["revision"] and clip["state"] in ("queued", "rendering"):
+                        clip.update(state="failed", error="Stopped")
                 self._save(project_id)
 
     def delete(self, project_id: str) -> None:
@@ -182,9 +192,11 @@ class Studio:
             project = self._project(project_id)
             text = join(transcript.between(start, end))
             clip = self._new_clip(
-                project, moments.Moment(start, end, 0, "", title=text[:60] or "Untitled", picked_by="you")
+                project,
+                moments.Moment(start, end, 0, "", title=moments.shorten(text, 60) or "Untitled", picked_by="you"),
             )
             self._check(project, clip)
+            clip["unwritten"] = project["options"]["use_llm"]
             project["clips"].append(clip)
             self._save(project_id)
         self.render_clip(project_id, clip["id"])
@@ -213,16 +225,19 @@ class Studio:
 
     def fix_words(self, project_id: str, fixes: dict[int, str]) -> None:
         """Correct misheard words, then render again the clips that say them."""
-        transcript = self.transcript(project_id)
-        for index, text in fixes.items():
-            if not 0 <= index < len(transcript.words) or not text.strip():
-                raise ValueError("There is no such word")
-            old = transcript.words[index]
-            old.text = old.text[: len(old.text) - len(old.text.lstrip())] + text.strip()
-        _write_json(self.root / project_id / "transcript.json", transcript.to_dict())
+        with self._lock:
+            transcript = self.transcript(project_id)
+            for index, text in fixes.items():
+                if not 0 <= index < len(transcript.words) or not text.strip():
+                    raise ValueError("There is no such word")
+                old = transcript.words[index]
+                old.text = old.text[: len(old.text) - len(old.text.lstrip())] + text.strip()
+            _write_json(self.root / project_id / "transcript.json", transcript.to_dict())
         times = [transcript.words[i].start for i in fixes]
         for clip in self.get(project_id)["clips"]:
-            if clip["revision"] and any(clip["start"] - 0.01 <= t <= clip["end"] for t in times):
+            # A clip nobody has started on reads the corrected transcript when its turn comes.
+            begun = clip["revision"] or clip["state"] == "rendering"
+            if begun and any(clip["start"] - 0.01 <= t <= clip["end"] for t in times):
                 self.render_clip(project_id, clip["id"])
 
     def render_clip(self, project_id: str, clip_id: str) -> None:
@@ -311,10 +326,10 @@ class Studio:
             a, b = (0.55 + 0.45 * (i + k) / len(clips) for k in (0, 1))
             report = stage(f"Making clip {i + 1} of {len(clips)}", a, b)
             with contextlib.suppress(NotFound, Superseded):  # deleted or edited while the rest are being made
-                self._render(project_id, clip["id"], clip["wanted"], source, info, transcript, report)
+                self._render(project_id, clip["id"], clip["wanted"], source, info, report)
 
     def _render(
-        self, project_id: str, clip_id: str, wanted: int, source: Path, info: media.MediaInfo, transcript: Transcript,
+        self, project_id: str, clip_id: str, wanted: int, source: Path, info: media.MediaInfo,
         report: Callable[[float], None] = lambda _: None,
     ) -> None:  # fmt: skip
         with self._lock:
@@ -322,6 +337,7 @@ class Studio:
             if clip["wanted"] != wanted:  # edited again since: only the newest version is worth making
                 return
             clip.update(state="rendering", progress=0.0)
+            transcript = self.transcript(project_id)  # read now, because words may have been corrected since
             revision = clip["revision"] + 1
             edit = Edit(
                 clip["start"], clip["end"], clip["layout"], clip["style"], clip["hook"], clip["keep_pauses"],
@@ -379,9 +395,10 @@ class Studio:
 
     def _guard_clip(self, project_id: str, clip_id: str, wanted: int) -> None:
         try:
+            self._write_copy(project_id, clip_id)
             project = self.get(project_id)
             source = self.root / project_id / project["source"]
-            self._render(project_id, clip_id, wanted, source, media.probe(source), self.transcript(project_id))
+            self._render(project_id, clip_id, wanted, source, media.probe(source))
         except (Superseded, NotFound):
             pass
         except Exception:
@@ -391,6 +408,26 @@ class Studio:
                     state="failed", error="Something went wrong. The server log has the details."
                 )
                 self._save(project_id)
+
+    def _write_copy(self, project_id: str, clip_id: str) -> None:
+        """Title, opening line and post text for a clip the user added, as the chosen clips have."""
+        with self._lock:
+            clip = dict(self._clip(self._project(project_id), clip_id))
+        if not clip.get("unwritten"):
+            return
+        moment = moments.Moment(clip["start"], clip["end"], 0, "")
+        with contextlib.suppress(LLMUnavailable):  # it already has a title from its first words
+            llm.require()
+            moments.write([moment], self.transcript(project_id), True, lambda _: None)
+        with self._lock:
+            project = self._project(project_id)
+            current = self._clip(project, clip_id)
+            fresh = {"title": moment.title, "description": moment.description, "hashtags": moment.hashtags}
+            if project["options"]["hooks"]:
+                fresh["hook"] = moment.hook
+            # Keep whatever the user typed in the meantime.
+            current.update({k: v for k, v in fresh.items() if v and current[k] == clip[k]}, unwritten=False)
+            self._save(project_id)
 
     def _stage(self, project_id: str, name: str, begin: float, end: float) -> Callable[[float], None]:
         self._update(project_id, stage=name, progress=round(begin, 3))
@@ -493,6 +530,6 @@ MEDIA_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".jpg", ".srt
 
 
 def _write_json(path: Path, data: object) -> None:
-    partial = path.with_suffix(".tmp")
+    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")  # two threads may write at once
     partial.write_text(json.dumps(data, ensure_ascii=False))
     partial.replace(path)
