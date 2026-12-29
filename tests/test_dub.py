@@ -37,3 +37,8 @@ def test_a_partial_translation_is_an_error(monkeypatch):
     monkeypatch.setattr(llm, "ask", lambda *_, **__: {"lines": ["uno"]})
     with pytest.raises(llm.LLMUnavailable):
         dub._translate([Sentence("a", 0, 1, 0, 0), Sentence("b", 1, 2, 1, 1)], "es")
+
+
+def test_french_keeps_the_question_mark_after_a_space():
+    marks = [Word("Où", 0, 1), Word("êtes-vous", 1, 2), Word("Ici", 2, 3)]
+    assert [w.text for w in dub._restore_punctuation(marks, "Où êtes-vous ? Ici.")] == [" Où", " êtes-vous ?", " Ici."]

@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import dub, media, reframe, render
@@ -34,10 +34,11 @@ def make_clip(
     kept = render.ranges(edit, transcript.words, info.duration)
     if not kept:
         raise media.MediaError("Nothing is left of this clip: every second of it was cut")
+    drawn = replace(edit, hook=dubber.hook(edit.hook)) if dubber and edit.hook else edit
     begin, length = kept[0][0], kept[-1][1] - kept[0][0]
     analysis = _analysis(source, info, begin, length, cache, lambda f: progress(0.4 * f))
     return render.render(
-        source, info, transcript, edit, analysis, folder / f"{name}.mp4",
+        source, info, transcript, drawn, analysis, folder / f"{name}.mp4",
         preview=folder / f"{name}.preview.mp4" if preview else None,
         poster=folder / f"{name}.jpg",
         dub=dubber, language=dubber.language if dubber else "",

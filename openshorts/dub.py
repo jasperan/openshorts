@@ -6,6 +6,7 @@ the machine, the video and the original sound do not.
 
 import asyncio
 import io
+import re
 import subprocess
 from dataclasses import dataclass
 
@@ -32,12 +33,16 @@ class Dubber:
         lines = sentences(words)
         if not lines:
             raise MediaError("There is no speech in this clip to translate")
-        texts = _translate(lines, self.language)
+        texts = _translate([line.text for line in lines], self.language)
         spoken = asyncio.run(_speak_all(texts, self.language, self.voice))
         return _lay_out(lines, spoken, duration)
 
+    def hook(self, text: str) -> str:
+        """The opening line on screen, in the language of the new voice."""
+        return _translate([text], self.language)[0]
 
-def _translate(lines: list[Sentence], language: str) -> list[str]:
+
+def _translate(lines: list[str], language: str) -> list[str]:
     name = TARGETS[language]
     schema = {
         "type": "object",
@@ -48,11 +53,11 @@ def _translate(lines: list[Sentence], language: str) -> list[str]:
         },
         "required": ["lines"],
     }  # fmt: skip
-    numbered = "\n".join(f"{i + 1}. {line.text}" for i, line in enumerate(lines))
+    numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
     answer = llm.ask(
         f"Translate these {len(lines)} lines of speech into natural spoken {name}. They will be read aloud over the "
-        f"original video, so keep every line as short as the original. Return exactly {len(lines)} lines, in order, "
-        f"without numbers.\n\n{numbered}",
+        f"original video, so keep every line as short as the original. Leave a line that is already {name} as it is. "
+        f"Return exactly {len(lines)} lines, in order, without numbers.\n\n{numbered}",
         schema,
     )["lines"]
     if len(answer) != len(lines) or not all(line.strip() for line in answer):
@@ -102,7 +107,8 @@ def _restore_punctuation(marks: list[Word], text: str) -> list[Word]:
         between = text[position : following if following >= 0 else position]
         spaced = found == 0 or text[found - 1].isspace() or not i
         lead = text[:found].strip() if not i else ""
-        mark.text = (" " if spaced else "") + lead + bare + between.rstrip().split(" ")[0]
+        closing = re.match(r"\s?[^\w\s¿¡«„(\[]*", between)[0].rstrip()  # French writes a space before "?"
+        mark.text = (" " if spaced else "") + lead + bare + closing
     return marks
 
 

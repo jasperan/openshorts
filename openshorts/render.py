@@ -158,6 +158,7 @@ def render(
             json.dumps(
                 {
                     "language": language,
+                    "hook": edit.hook,
                     "words": [[w.text, round(w.start, 3), round(w.end, 3)] for w in words],
                     "scenes": scene_starts,
                 },

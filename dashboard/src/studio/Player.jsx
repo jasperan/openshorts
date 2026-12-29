@@ -72,6 +72,8 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
   const pages = data?.id === clip.id ? data.pages[clip.style] : null
   const page = pages?.find(([start, end]) => start <= time && time < end)
   const spoken = page ? page[2].filter(([, start]) => start <= time).length - 1 : -1
+  // A dubbed clip shows its opening line in the new language, which is known once the file is ready.
+  const hook = clip.dub && clip.state === 'ready' && data?.id === clip.id && clip.hook ? data.hook : clip.hook
   const split = data?.id === clip.id && data.scenes.findLast(([start]) => start <= time + 0.01)?.[1] === 'split'
 
   return (
@@ -101,7 +103,7 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
         )}
         {src && (
           <div className="absolute inset-0 pointer-events-none" style={{ '--u': 'calc(100cqw / 1080)' }} aria-hidden="true">
-            {clip.hook && time < HOOK_SECONDS && (
+            {hook && time < HOOK_SECONDS && (
               <div className="absolute text-center -translate-y-1/2 text-balance" style={{ top: split ? '10%' : '14%', insetInline: 'calc(140 * var(--u))' }}>
                 <span
                   style={{
@@ -109,7 +111,7 @@ export default function Player({ clip, projectId, styles, seek, onTime }) {
                     borderRadius: 'calc(20 * var(--u))', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', filter: 'drop-shadow(0 0 calc(14 * var(--u)) rgba(0,0,0,.35))',
                   }}
                 >
-                  {clip.hook}
+                  {hook}
                 </span>
               </div>
             )}
