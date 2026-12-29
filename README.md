@@ -58,9 +58,9 @@ docker compose --profile ollama up --build
 
 ![The editor: clips on the left, the vertical preview in the middle, the transcript on the right.](docs/editor.webp)
 
-- **Finds moments.** A local model reads the whole transcript and picks passages that start on a strong line, finish the thought and make sense alone. You see its marks for each.
-- **Follows the speaker.** A speaker detection network matches lips to sound, so the frame goes to the person talking and not to the biggest face. Two people in conversation can share a split screen. Calls are cut along their tiles.
-- **Edits like text.** Select words to trim the clip, cut a passage or correct a caption. Long pauses go by themselves.
+- **Finds moments.** A local model reads the whole transcript and picks passages that open on a strong line and make sense alone. Each clip then runs to where the thought is finished, not to where the model stopped reading. You see why each was picked.
+- **Follows the speaker.** A speaker detection network matches lips to sound, so the frame goes to the person talking and not to the biggest face. Two people share a split screen while they talk to each other. Calls are cut along their tiles, and name bars are cropped out where they can be found.
+- **Edits like text.** Select words to trim the clip, cut a passage or correct a caption. Long pauses go by themselves. What you cut is skipped in the preview at once, while the file is made again.
 - **Captions as you see them.** Five styles, shown live over the video. The file is 1080 × 1920, encoded once from the original, with loudness set for social apps.
 - **Dubs.** Translates a clip into one of 30 languages with a new voice, timed sentence by sentence, with new captions.
 - **Publishes, if you want.** With an [Upload-Post](https://upload-post.com) key it posts to TikTok, Instagram and YouTube. Without one, download the clip and copy the text.
@@ -80,7 +80,7 @@ uv run openshorts clip talk.mp4 --dub es --json
 
 Each clip comes with a `.srt` file, and `clips.json` has the titles, descriptions and times. `uv run openshorts clip --help` lists every option. The web app's API is documented at `/api/docs` while it runs.
 
-How long it takes depends on the machine. A [55-minute NASA podcast](https://www.nasa.gov/podcasts/houston-we-have-a-podcast/) became 12 clips in 20 minutes: 2 to transcribe, 4 to choose, 14 to render. That was one run on an NVIDIA A10 and 30 processor cores that were busy with other work. Without a GPU, transcription takes much longer.
+How long it takes depends on the machine. A 55-minute NASA podcast became 12 clips, six minutes of video, in 15 minutes: 7 to transcribe, 3 to choose, 5 to render. That was one run on 30 processor cores that were busy with other work. Whisper ran on the processor, the language model on an NVIDIA A10.
 
 ## What leaves your computer
 
@@ -95,6 +95,8 @@ Making clips sends nothing anywhere. These are all the exceptions:
 | Use AI Shorts or make a YouTube thumbnail | Google Gemini, fal.ai and ElevenLabs, with your keys |
 | Set an S3 bucket in `.env` | Your bucket |
 
+### Security
+
 The server only answers on your own computer. It has no login, so do not open it to a network you do not trust. To reach it from another machine, put a proxy with a password in front and add its name to `OPENSHORTS_ALLOWED_HOSTS`. [`.env.example`](.env.example) lists all settings.
 
 ## Two extra tools
@@ -106,7 +108,8 @@ Clips never need either one.
 ## Limits
 
 - Moments are picked from the words. A great silent goal or a dance will be missed.
-- The model is small. Its marks help to sort, they do not predict views. Read a clip's title before you post it.
+- The model is small. It sorts, it does not predict views. Read the title and description before you post them.
+- Titles and logos drawn over the original picture can still be cut off at the sides.
 - Faces turned fully away or very small in the frame cannot be followed. Set the framing to Whole or Split for those clips.
 - Captions cover Latin, Greek and Cyrillic letters. Other scripts use a font from your system if it has one.
 - Only clip videos you have the right to use.
