@@ -1,5 +1,6 @@
 """Getting a video from a link."""
 
+import logging
 import os
 import tempfile
 from collections.abc import Callable
@@ -7,6 +8,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .media import MediaError
+
+quiet = logging.getLogger("openshorts.yt_dlp")  # its errors reach us as exceptions, so it need not print them too
+quiet.addHandler(logging.NullHandler())
+quiet.propagate = False
 
 
 def check_url(url: str) -> str:
@@ -40,6 +45,7 @@ def download(url: str, folder: Path, progress: Callable[[float], None] = lambda 
         "quiet": True,
         "noprogress": True,
         "no_warnings": True,
+        "logger": quiet,
         "retries": 5,
         "fragment_retries": 5,
         "socket_timeout": 30,
