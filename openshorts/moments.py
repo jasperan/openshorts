@@ -47,7 +47,7 @@ def find(
         return []
     count = count or clip_count(duration)
     spoken = lines[-1].end - lines[0].start
-    if spoken <= max_length and len(lines) > 1 and spoken < min_length * 2:
+    if spoken <= max_length and spoken < min_length * 2:
         picks = [Moment(lines[0].start, lines[-1].end, 100, "The recording is already short enough to be one clip.")]
         return _write(picks, transcript, use_llm, notify)
 
@@ -102,7 +102,7 @@ For each passage give a 1 to 10 mark, and use the whole range. Most passages des
 - hook: would the first sentence alone stop someone scrolling?
 - payoff: does the ending land?
 - standalone: is it clear without context?
-In `reason`, say in one plain sentence what happens in the passage and why it holds attention.
+In `reason`, say in one short plain sentence what is said in the passage. Write "the speaker", not names.
 
 Transcript:
 {lines}
@@ -160,9 +160,7 @@ def _fit(lines: list[Sentence], a: int, b: int, min_length: float, max_length: f
         if lines[b].end - lines[a - 1].start > max_length:
             break
         a -= 1
-    if not _finished(
-        lines[b]
-    ):  # the thought was cut by a pause or by the length limit: end on a full stop if one is near
+    if not _finished(lines[b]):  # a pause or the length limit cut the thought: end on a full stop if one is near
         earlier = next((i for i in range(b, a - 1, -1) if _finished(lines[i])), None)
         if earlier is not None and lines[earlier].end - lines[a].start >= min_length:
             b = earlier
@@ -217,7 +215,7 @@ def _write(picks: list[Moment], transcript: Transcript, use_llm: bool, notify: C
                 pick.title = _tidy(copy["title"], 100)
                 pick.hook = _tidy(copy["hook"], 70)
                 pick.description = copy["description"].strip()
-                pick.hashtags = [t for tag in copy["hashtags"] if (t := re.sub(r"[^\w]", "", tag))][:5]
+                pick.hashtags = _spoken_tags(copy["hashtags"], text)
                 continue
             except llm.LLMUnavailable as error:
                 notify(f"{error}. Titles come from the transcript.")
@@ -235,6 +233,17 @@ def _skip_run_up(words: list[Word]) -> list[Word]:
     while skip < 3 and len(words) - skip > 8 and words[skip].text.strip(" ,.").lower() in RUN_UP:
         skip += 1
     return words[skip:]
+
+
+def _spoken_tags(tags: list[str], text: str) -> list[str]:
+    """Drop hashtags about things nobody mentioned. Small models like to add famous names."""
+    said = text.lower()
+    kept = []
+    for tag in (re.sub(r"[^\w]", "", tag) for tag in tags):
+        parts = [p.lower() for p in re.findall(r"[A-Z]?[^\W\dA-Z_]+|[A-Z]+", tag)]
+        if any(p in said for p in parts if len(p) > 3 or not p.isascii()) or (tag and tag.lower() in said):
+            kept.append(tag)
+    return list(dict.fromkeys(kept))[:5]
 
 
 def _tidy(text: str, limit: int) -> str:

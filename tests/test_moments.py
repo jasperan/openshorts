@@ -125,3 +125,17 @@ def test_abbreviations_do_not_end_a_sentence():
 def test_pauses_end_a_sentence():
     words = [Word(" one", 0, 0.3), Word(" two", 0.4, 0.7), Word(" three", 3.0, 3.3)]
     assert [s.text for s in sentences(words)] == ["one two", "three"]
+
+
+def test_hashtags_about_things_nobody_said_are_dropped():
+    text = "We leave low Earth orbit with Artemis, and I am nervous."
+    assert moments._spoken_tags(["#SpaceX", "#LowEarthOrbit", "Artemis", "#AstronautLife"], text) == [
+        "LowEarthOrbit",
+        "Artemis",
+    ]
+
+
+def test_a_very_short_recording_is_one_clip():
+    transcript = Transcript("en", speech("Only one short thing is said here."))
+    [moment] = moments.find(transcript, 5, use_llm=False)
+    assert moment.end - moment.start < 15
