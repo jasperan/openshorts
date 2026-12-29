@@ -1,66 +1,36 @@
-# Video files
+# Media and models downloaded at run time
 *.mp4
 *.webm
 *.mov
 *.mkv
-
-# YOLO model
 *.pt
+/clips/
+/output/
+/uploads/
 
-# Python virtual environment
+# Built from dashboard/ by `npm run build`
+/openshorts/web/
+
+# Python
 .venv/
 __pycache__/
 *.pyc
-
-# Temporary files / runtime dirs
-temp_*
-uploads/
-downloads/
-videos/
-output/
-
-# OS / IDE
-.DS_Store
-.idea/
-.vscode/
+.pytest_cache/
+.ruff_cache/
+/dist/
 
 # Secrets
 .env
 
-# Generated metadata
-*_metadata.json
-
-# Cache dirs
-.cache/
-.config/
-# Multi-agent Skills
+# Editors and agents
+.DS_Store
+.idea/
+.vscode/
+.claude/
 .agents/
 .agent/
-.claude/
-skills/
-skills-lock.json
-
-CLAUDE.md
-
-# Serena / design docs
-.serena/
-.omx/
-docs/plans/
-
-# Agent conversation / runtime state (never tracked)
-.omc/sessions/
-.omc/state/
-.omc/prd.json
-.omc/progress.txt
-.omc/project-memory.json
-.omc/notepad.md
-.omx/logs/
-.omx/state/
-.omx/metrics.json
-.omx/context/
-.omx/plans/
-.pi/goals/
-.pi/subagents/
-.claude/settings.local.json
-.claude/launch.json
 .codex
+.omc/
+.omx/
+.pi/
+.serena/
